@@ -20,7 +20,7 @@ pr AS (
 ),
 e AS (
     SELECT
-        s.source, s.isTest, s.reference, s.ascellaClientId, s.bin, s.pcn, s.groupId, s.subgroupId, s.networkId,
+        s.source, s.isTest, s.claimExternalId, s.ascellaClientCode, s.bin, s.pcn, s.groupNumber, s.subgroupId, s.networkId,
         COALESCE(s.pharmacyNpi, d.pharmacy_npi)               AS pharmacyNpi,
         COALESCE(s.pharmacyNcpdpId, n.pharmacy_ncpdp_id)      AS pharmacyNcpdpId,
         COALESCE(n.ah_pharmacy_id, d.ah_pharmacy_id, -1)      AS ahPharmacyId,
@@ -72,7 +72,7 @@ m AS (
         CONCAT_WS(',',
             CASE WHEN e.source IS NULL THEN 'source' END,
             CASE WHEN e.isTest IS NULL THEN 'isTest' END,
-            CASE WHEN e.ascellaClientId IS NULL THEN 'ascellaClientId' END,
+            CASE WHEN e.ascellaClientCode IS NULL THEN 'ascellaClientCode' END,
             CASE WHEN e.bin IS NULL THEN 'bin' END,
             CASE WHEN e.networkId IS NULL THEN 'networkId' END,
             CASE WHEN e.pharmacyNpi IS NULL THEN 'pharmacyNpi' END,
