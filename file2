@@ -36,3 +36,23 @@ for r in cfg:
                 WHERE client_code = '{r.client_code}' AND target_column = '{r.target_column}'
             """)
             print(f"        deactivated for now (target {r.target_column})")
+
+
+
+
+
+
+
+SELECT _client_code, claimNumber, ndc, fillDate, rxNumber,
+       _cast_error_cols, dq_missing_core, dq_error_code, dq_status, is_valid, batch_rn
+FROM Staging.vw_claims_enriched
+WHERE _batch_id = '4a85262e-bb8f-4efb-bda2-48c31aebd8bf'
+ORDER BY _client_code;
+
+
+
+
+SELECT error_code, error_columns, COUNT(*) AS rejected
+FROM Error.claims_quarantine
+WHERE batch_id = '4a85262e-bb8f-4efb-bda2-48c31aebd8bf'
+GROUP BY error_code, error_columns;
