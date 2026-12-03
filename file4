@@ -91,3 +91,29 @@ DELETE FROM Staging.claims_standardized;
 
 -- c) Confirm empty (expect 0)
 SELECT COUNT(*) AS staging_rows FROM Staging.claims_standardized;S
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ALTER TABLE Staging.claims_standardized
+ALTER COLUMN submittedOtherCoverageCode CHAR(2) NULL;
+
+ALTER TABLE Silver.enterprise_claims
+ALTER COLUMN submittedOtherCoverageCode CHAR(2) NULL;
