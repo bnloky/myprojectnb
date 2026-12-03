@@ -12,3 +12,13 @@ for r in cfg:
         df = spark.table(clients[r.client_code]).filter(F.col("_batch_id") == batch_id)
         print(f"\n{r.client_code}: {r.source_column_name} -> {r.target_column} | rule={r.transform_rule}")
         df.select(F.col(f"`{r.source_column_name}`").alias("value")).distinct().show(20, truncate=False)
+
+
+
+
+
+def clean(c):
+    """Trim; normalize integer-valued decimals ('90.0' -> '90'); empty/'NULL' -> NULL."""
+    t = F.trim(c.cast("string"))
+    t = F.when(t.rlike(r"^-?[0-9]+\.0+$"), F.regexp_replace(t, r"\.0+$", "")).otherwise(t)
+    return F.when(F.upper(t).isin("", "NULL"), F.lit(None).cast("string")).otherwise(t)
