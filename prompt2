@@ -56,5 +56,23 @@ WHERE client_code = 'CBG_Claims'
 DELETE FROM Staging.claims_standardized
 WHERE _batch_id = 'b2c70e82-1083-4d12-9900-69506585a025';
 #######################################################
+out.write.mode("append").synapsesql(STAGING_TABLE)
+
+
+filled = out.filter(F.col("claimNumber").isNotNull()).count()
+print(f"{client_code} batch {batch_id}: rows={n_out} claimNumber_filled={filled}")
+if filled == 0:
+    print(f"STOP {client_code}: claimNumber is NULL. Nothing written.")
+    return {"client": client_code, "status": "NOT_WRITTEN_ALL_NULL", "rows_in": n_in, "rows_staged": 0}
+
+wh_cols = [r.COLUMN_NAME for r in (
+    spark.read.synapsesql(f"{WAREHOUSE}.INFORMATION_SCHEMA.COLUMNS")
+    .filter("TABLE_SCHEMA = 'Staging' AND TABLE_NAME = 'claims_standardized'")
+    .orderBy("ORDINAL_POSITION")
+    .select("COLUMN_NAME").collect()
+)]
+by_lower = {c.lower(): c for c in out.columns}
+aligned = out.select([F.col(by_lower[c.lower()]).alias(c) for c in wh_cols if c.lower() in by_lower])
+aligned.write.mode("append").synapsesql(STAGING_TABLE)
 
 
