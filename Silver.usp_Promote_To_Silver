@@ -1,0 +1,133 @@
+CREATE PROCEDURE Silver.usp_Promote_To_Silver
+    @batch_id    varchar(64),
+    @client_code varchar(50) = NULL
+AS
+BEGIN
+    DECLARE @promote_id varchar(64) = CONVERT(varchar(64), NEWID());
+    DECLARE @started    datetime2(6) = CAST(SYSUTCDATETIME() AS datetime2(6));
+    DECLARE @staged bigint, @inserted bigint, @quarantined bigint, @dups bigint;
+    DECLARE @spec varchar(12);
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        -- 1) Rejected rows -> quarantine (reference only, no PHI copied)
+        INSERT INTO [Error].claims_quarantine
+            (quarantine_id, batch_id, file_id, client_code, source_row_num, claimNumber, claim_row_hash,
+             error_code, error_columns, error_message, raw_payload_json, quarantined_at, resolution_status)
+        SELECT
+            CONCAT(@promote_id, '-', CAST(ROW_NUMBER() OVER (ORDER BY v._claim_row_hash) AS varchar(20))),
+            v._batch_id, v._file_id, v._client_code, v._source_row_num, v.claimNumber, v._claim_row_hash,
+            v.dq_error_code,
+            CASE v.dq_error_code
+                 WHEN 'MISSING_CORE' THEN v.dq_missing_core
+                 WHEN 'MISSING_REQUIRED_V2' THEN v.dq_missing_v2
+                 ELSE v._cast_error_cols END,
+            CONCAT('Row rejected: ', v.dq_error_code),
+            CONCAT('{"file_id":"', v._file_id, '","row":', v._source_row_num, ',"hash":"', v._claim_row_hash, '"}'),
+            CAST(SYSUTCDATETIME() AS datetime2(6)),
+            'OPEN'
+        FROM Staging.vw_claims_enriched v
+        WHERE v._batch_id = @batch_id
+          AND (@client_code IS NULL OR v._client_code = @client_code)
+          AND v.is_valid = 0
+          AND v.batch_rn = 1
+          AND NOT EXISTS (SELECT 1 FROM [Error].claims_quarantine q
+                          WHERE q.batch_id = v._batch_id AND q.claim_row_hash = v._claim_row_hash);
+
+        -- 2) Valid, first-in-batch, not already in Silver -> Silver (append-only)
+        INSERT INTO Silver.enterprise_claims
+            (source, isTest, reference, ascellaClientId, bin, pcn, groupId, subgroupId, networkId,
+             pharmacyNpi, pharmacyNcpdpId, ahPharmacyId, pharmacyName, pharmacyState,
+             claimNumber, ahClaimId, claimStatus, ahClaimStatusCode, originalClaimNumber, ahOriginalClaimId,
+             pharmacyPaymentResponsibility, authorizationNumber, rxNumber, fillNumber, priorAuthorizationNumber,
+             prescriberIdQualifier, prescriberId, ahPrescriberId, fillDate, claimTransactionDate, dispensingChannel,
+             quantityDispensed, quantityUom, daysSupply, is340B, dawCode, claimFilingIndicatorCode,
+             ndc, drugName, brandType, multiSourceCode, isCompound, compoundIngredientCount, rxOtcIndicator,
+             subscriberId, subscriberPolicyNumber, subscriberFirstName, subscriberMiddleInitial, subscriberLastName,
+             subscriberSuffix, patientId, patientPolicyNumber, patientRelationshipCode, patientDependentNumber,
+             patientFirstName, patientMiddleName, patientLastName, patientSuffix,
+             submittedOtherCoverageCode, submittedPharmacyServiceType, submittedIngredientCost,
+             submittedUsualAndCustomaryCost, submittedDispensingFee, submittedGrossAmountDue,
+             originalChargeAmount, allowedAmount, paymentAmount, patientResponsibilityAmount, copayAmount,
+             deductibleAmount, coinsuranceAmount, discountAmount, ineligibleAmount,
+             otherPayerAllowedAmount, otherPayerPaidAmount,
+             withheldAmount, adjudicatedInterestAmount, adjudicatedTaxAmount,
+             calculatedIngredientPriceSource, calculatedIngredientPrice, calculatedIngredientPriceDiscountRate,
+             calculatedIngredientCost, calculatedFlatSalesTaxAmount, calculatedPercentageSalesTaxAmount,
+             calculatedDispensingFee, calculatedNetworkAdministrationFee, calculatedOtherPharmacyFee,
+             calculatedInterest, calculatedPharmacyPayableAmount,
+             ahCalculatedIngredientPriceSource, ahCalculatedIngredientPrice, ahCalculatedIngredientPriceDiscountRate,
+             ahCalculatedIngredientCost, ahCalculatedFlatSalesTaxAmount, ahCalculatedPercentageSalesTaxAmount,
+             ahCalculatedDispensingFee, ahCalculatedNetworkAdministrationFee, ahCalculatedOtherPharmacyFee,
+             ahCalculatedInterest, ahCalculatedPharmacyPayableAmount,
+             _silver_load_id, _batch_id, _file_id, _client_code, _spec_version, _source_row_num,
+             _claim_row_hash, _dq_status, _is_settlement_ready, _ingested_at)
+        SELECT
+             v.source, v.isTest, v.reference, v.ascellaClientId, v.bin, v.pcn, v.groupId, v.subgroupId, v.networkId,
+             v.pharmacyNpi, v.pharmacyNcpdpId, v.ahPharmacyId, v.pharmacyName, v.pharmacyState,
+             v.claimNumber, v.ahClaimId, v.claimStatus, v.ahClaimStatusCode, v.originalClaimNumber, v.ahOriginalClaimId,
+             v.pharmacyPaymentResponsibility, v.authorizationNumber, v.rxNumber, v.fillNumber, v.priorAuthorizationNumber,
+             v.prescriberIdQualifier, v.prescriberId, v.ahPrescriberId, v.fillDate, v.claimTransactionDate, v.dispensingChannel,
+             v.quantityDispensed, v.quantityUom, v.daysSupply, v.is340B, v.dawCode, v.claimFilingIndicatorCode,
+             v.ndc, v.drugName, v.brandType, v.multiSourceCode, v.isCompound, v.compoundIngredientCount, v.rxOtcIndicator,
+             v.subscriberId, v.subscriberPolicyNumber, v.subscriberFirstName, v.subscriberMiddleInitial, v.subscriberLastName,
+             v.subscriberSuffix, v.patientId, v.patientPolicyNumber, v.patientRelationshipCode, v.patientDependentNumber,
+             v.patientFirstName, v.patientMiddleName, v.patientLastName, v.patientSuffix,
+             v.submittedOtherCoverageCode, v.submittedPharmacyServiceType, v.submittedIngredientCost,
+             v.submittedUsualAndCustomaryCost, v.submittedDispensingFee, v.submittedGrossAmountDue,
+             v.originalChargeAmount, v.allowedAmount, v.paymentAmount, v.patientResponsibilityAmount, v.copayAmount,
+             v.deductibleAmount, v.coinsuranceAmount, v.discountAmount, v.ineligibleAmount,
+             v.otherPayerAllowedAmount, v.otherPayerPaidAmount,
+             v.withheldAmount, v.adjudicatedInterestAmount, v.adjudicatedTaxAmount,
+             v.calculatedIngredientPriceSource, v.calculatedIngredientPrice, v.calculatedIngredientPriceDiscountRate,
+             v.calculatedIngredientCost, v.calculatedFlatSalesTaxAmount, v.calculatedPercentageSalesTaxAmount,
+             v.calculatedDispensingFee, v.calculatedNetworkAdministrationFee, v.calculatedOtherPharmacyFee,
+             v.calculatedInterest, v.calculatedPharmacyPayableAmount,
+             v.ahCalculatedIngredientPriceSource, v.ahCalculatedIngredientPrice, v.ahCalculatedIngredientPriceDiscountRate,
+             v.ahCalculatedIngredientCost, v.ahCalculatedFlatSalesTaxAmount, v.ahCalculatedPercentageSalesTaxAmount,
+             v.ahCalculatedDispensingFee, v.ahCalculatedNetworkAdministrationFee, v.ahCalculatedOtherPharmacyFee,
+             v.ahCalculatedInterest, v.ahCalculatedPharmacyPayableAmount,
+             @promote_id, v._batch_id, v._file_id, v._client_code, v._spec_version, v._source_row_num,
+             v._claim_row_hash, v.dq_status, v.is_settlement_ready, CAST(SYSUTCDATETIME() AS datetime2(6))
+        FROM Staging.vw_claims_enriched v
+        WHERE v._batch_id = @batch_id
+          AND (@client_code IS NULL OR v._client_code = @client_code)
+          AND v.is_valid = 1
+          AND v.batch_rn = 1
+          AND NOT EXISTS (SELECT 1 FROM Silver.enterprise_claims x WHERE x._claim_row_hash = v._claim_row_hash);
+
+        -- 3) Counts (every staged row ends as inserted, quarantined, or duplicate)
+        SET @staged      = (SELECT COUNT_BIG(*) FROM Staging.claims_standardized
+                            WHERE _batch_id = @batch_id AND (@client_code IS NULL OR _client_code = @client_code));
+        SET @inserted    = (SELECT COUNT_BIG(*) FROM Silver.enterprise_claims WHERE _silver_load_id = @promote_id);
+        SET @quarantined = (SELECT COUNT_BIG(*) FROM [Error].claims_quarantine WHERE quarantine_id LIKE CONCAT(@promote_id, '-%'));
+        SET @dups        = @staged - @inserted - @quarantined;
+        SET @spec        = (SELECT MAX(_spec_version) FROM Staging.claims_standardized
+                            WHERE _batch_id = @batch_id AND (@client_code IS NULL OR _client_code = @client_code));
+
+        INSERT INTO Silver.promote_log
+            (promote_log_id, batch_id, client_code, spec_version, rows_staged, rows_inserted, rows_duplicate,
+             rows_quarantined, status, started_at, ended_at, error_message)
+        VALUES
+            (@promote_id, @batch_id, ISNULL(@client_code, 'ALL'), @spec, @staged, @inserted, @dups,
+             @quarantined, 'SUCCESS', @started, CAST(SYSUTCDATETIME() AS datetime2(6)), NULL);
+
+        COMMIT TRANSACTION;
+
+        SELECT @promote_id AS promote_log_id, @batch_id AS batch_id, @staged AS rows_staged,
+               @inserted AS rows_inserted, @dups AS rows_duplicate, @quarantined AS rows_quarantined;
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+
+        INSERT INTO Silver.promote_log
+            (promote_log_id, batch_id, client_code, spec_version, rows_staged, rows_inserted, rows_duplicate,
+             rows_quarantined, status, started_at, ended_at, error_message)
+        VALUES
+            (@promote_id, @batch_id, ISNULL(@client_code, 'ALL'), NULL, NULL, NULL, NULL, NULL,
+             'FAILED', @started, CAST(SYSUTCDATETIME() AS datetime2(6)), LEFT(ERROR_MESSAGE(), 1000));
+
+        THROW;
+    END CATCH
+END;
