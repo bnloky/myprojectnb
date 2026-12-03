@@ -17,3 +17,13 @@ WHERE _batch_id = @b;
 
 
 
+
+DECLARE @b varchar(64);
+SET @b = (SELECT TOP 1 _batch_id FROM Staging.claims_standardized ORDER BY _staged_at DESC);
+
+EXEC Silver.usp_Promote_To_Silver @batch_id = @b;
+
+SELECT _client_code, COUNT(*) AS silver_rows
+FROM Silver.enterprise_claims
+WHERE _batch_id = @b
+GROUP BY _client_code;
