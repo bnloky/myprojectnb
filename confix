@@ -21,3 +21,12 @@ WHERE client_code = 'CBG_Claims' AND target_column = 'pharmacyNpi';
 UPDATE Control.column_mapping_config
 SET source_column_name = 'prescriber_id_qlfr'
 WHERE client_code = 'Drexi_AMPS' AND target_column = 'prescriberIdQualifier';
+
+
+
+
+for client, tbl in [("CBG_Claims", "bronze.tbl_cbg_claims_rawdata"),
+                    ("Drexi_AMPS", "bronze.tbl_drexi_amps_claims_rawdata")]:
+    print("\n=====", client, tbl)
+    for i, c in enumerate(spark.table(tbl).columns):
+        print(i, c)
