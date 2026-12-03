@@ -64,3 +64,30 @@ EXEC Silver.usp_Promote_To_Silver @batch_id = @b;
 SELECT client_code, COUNT(*) AS silver_rows
 FROM Silver.enterprise_claims
 GROUP BY client_code;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+-- a) Confirm the CHAR(2) fix actually landed (expect length = 2, two rows)
+SELECT TABLE_SCHEMA, TABLE_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH
+FROM INFORMATION_SCHEMA.COLUMNS
+WHERE COLUMN_NAME = 'submittedOtherCoverageCode';
+
+-- b) Remove the stale staged rows (Staging holds only this test batch)
+DELETE FROM Staging.claims_standardized;
+
+-- c) Confirm empty (expect 0)
+SELECT COUNT(*) AS staging_rows FROM Staging.claims_standardized;S
