@@ -39,3 +39,12 @@ for client_code, bronze_name in clients:
     ]).collect()[0]
     filled = [c for c in raw if counts[c] and counts[c] > 0]
     print("Bronze columns that actually contain data:", filled)
+
+##########################################################################
+UPDATE Control.column_mapping_config
+SET is_active = true, is_current = true
+WHERE client_code = 'Drexi_AMPS_Claims'
+  AND lower(source_column_name) <> 'paymentamount';
+
+###############################################################################
+
