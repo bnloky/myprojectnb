@@ -31,3 +31,10 @@ WHERE _batch_id = '4a85262e-bb0f-4efb-bda2-40c31a4bdabf';
 
 DELETE FROM Error.claims_quarantine
 WHERE batch_id = '4a85262e-bb0f-4efb-bda2-40c31a4bdabf';
+
+
+DECLARE @b varchar(64) = '4a85262e-bb0f-4efb-bda2-40c31a4bdabf';
+SELECT _client_code, is_valid, dq_error_code, dq_status, COUNT(*) AS rows
+FROM Staging.vw_claims_enriched
+WHERE _batch_id = @b
+GROUP BY _client_code, is_valid, dq_error_code, dq_status;
