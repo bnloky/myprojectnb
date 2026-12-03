@@ -127,3 +127,18 @@ EXEC sp_refreshview 'Staging.vw_claims_enriched';
 SELECT TABLE_NAME, CHARACTER_MAXIMUM_LENGTH
 FROM INFORMATION_SCHEMA.COLUMNS
 WHERE COLUMN_NAME = 'submittedOtherCoverageCode';
+
+
+
+
+
+# Find any STAGING_COLUMNS entry that is NOT a clean (name, type) pair
+for i, item in enumerate(STAGING_COLUMNS):
+    if not (isinstance(item, tuple) and len(item) == 2 and isinstance(item[0], str)):
+        print("BAD ENTRY at index", i, ":", repr(item))
+
+# Show the submittedOtherCoverageCode entry with its neighbours
+idx = [i for i, x in enumerate(STAGING_COLUMNS) if "submittedOtherCoverageCode" in str(x)][0]
+for j in range(max(0, idx - 2), min(len(STAGING_COLUMNS), idx + 3)):
+    print(j, repr(STAGING_COLUMNS[j]))
+
