@@ -23,6 +23,54 @@ SET @b = (SELECT TOP 1 _batch_id FROM Staging.claims_standardized ORDER BY _stag
 
 EXEC Silver.usp_Promote_To_Silver @batch_id = @b;
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+DECLARE @b varchar(64);
+SET @b = (SELECT TOP 1 _batch_id FROM Staging.claims_standardized ORDER BY _staged_at DESC);
+
+SELECT @b AS batch_id_used;
+
+SELECT _client_code, is_valid, dq_error_code, dq_status, batch_rn, COUNT(*) AS rows
+FROM Staging.vw_claims_enriched
+WHERE _batch_id = @b
+GROUP BY _client_code, is_valid, dq_error_code, dq_status, batch_rn
+ORDER BY _client_code, is_valid;
+
+SELECT error_code, error_columns, COUNT(*) AS rejected
+FROM Error.claims_quarantine
+WHERE batch_id = @b
+GROUP BY error_code, error_columns;
+
+SELECT _client_code, claimNumber, ndc, fillDate, rxNumber,
+       dq_missing_core, _cast_error_cols
+FROM Staging.vw_claims_enriched
+WHERE _batch_id = @b;
+
 SELECT _client_code, COUNT(*) AS silver_rows
 FROM Silver.enterprise_claims
 WHERE _batch_id = @b
