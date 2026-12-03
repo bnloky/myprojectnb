@@ -117,3 +117,13 @@ ALTER COLUMN submittedOtherCoverageCode CHAR(2) NULL;
 
 ALTER TABLE Silver.enterprise_claims
 ALTER COLUMN submittedOtherCoverageCode CHAR(2) NULL;
+
+
+
+
+
+EXEC sp_refreshview 'Staging.vw_claims_enriched';
+
+SELECT TABLE_NAME, CHARACTER_MAXIMUM_LENGTH
+FROM INFORMATION_SCHEMA.COLUMNS
+WHERE COLUMN_NAME = 'submittedOtherCoverageCode';
