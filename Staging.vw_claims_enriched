@@ -1,0 +1,136 @@
+CREATE VIEW Staging.vw_claims_enriched
+AS
+WITH ph_npi AS (
+    SELECT pharmacy_npi, ah_pharmacy_id, pharmacy_ncpdp_id, pharmacy_name, pharmacy_state,
+           ROW_NUMBER() OVER (PARTITION BY pharmacy_npi ORDER BY ah_pharmacy_id) AS rn
+    FROM Reference.pharmacy_master
+    WHERE pharmacy_npi IS NOT NULL AND is_active = 1
+),
+ph_ncpdp AS (
+    SELECT pharmacy_ncpdp_id, ah_pharmacy_id, pharmacy_npi, pharmacy_name, pharmacy_state,
+           ROW_NUMBER() OVER (PARTITION BY pharmacy_ncpdp_id ORDER BY ah_pharmacy_id) AS rn
+    FROM Reference.pharmacy_master
+    WHERE pharmacy_ncpdp_id IS NOT NULL AND is_active = 1
+),
+pr AS (
+    SELECT prescriber_id, prescriber_id_qualifier, ah_prescriber_id,
+           ROW_NUMBER() OVER (PARTITION BY prescriber_id, prescriber_id_qualifier ORDER BY ah_prescriber_id) AS rn
+    FROM Reference.prescriber_master
+    WHERE prescriber_id IS NOT NULL AND is_active = 1
+),
+e AS (
+    SELECT
+        s.source, s.isTest, s.reference, s.ascellaClientId, s.bin, s.pcn, s.groupId, s.subgroupId, s.networkId,
+        COALESCE(s.pharmacyNpi, d.pharmacy_npi)               AS pharmacyNpi,
+        COALESCE(s.pharmacyNcpdpId, n.pharmacy_ncpdp_id)      AS pharmacyNcpdpId,
+        COALESCE(n.ah_pharmacy_id, d.ah_pharmacy_id, -1)      AS ahPharmacyId,
+        COALESCE(s.pharmacyName, n.pharmacy_name, d.pharmacy_name) AS pharmacyName,
+        COALESCE(s.pharmacyState, n.pharmacy_state, d.pharmacy_state) AS pharmacyState,
+        s.claimNumber, s.ahClaimId, s.claimStatus, s.ahClaimStatusCode, s.originalClaimNumber, s.ahOriginalClaimId,
+        s.pharmacyPaymentResponsibility, s.authorizationNumber, s.rxNumber, s.fillNumber, s.priorAuthorizationNumber,
+        s.prescriberIdQualifier, s.prescriberId,
+        COALESCE(p.ah_prescriber_id, -1)                      AS ahPrescriberId,
+        s.fillDate, s.claimTransactionDate, s.dispensingChannel, s.quantityDispensed, s.quantityUom, s.daysSupply,
+        s.is340B, s.dawCode, s.claimFilingIndicatorCode,
+        s.ndc, s.drugName, s.brandType, s.multiSourceCode, s.isCompound, s.compoundIngredientCount, s.rxOtcIndicator,
+        s.subscriberId, s.subscriberPolicyNumber, s.subscriberFirstName, s.subscriberMiddleInitial, s.subscriberLastName,
+        s.subscriberSuffix, s.patientId, s.patientPolicyNumber, s.patientRelationshipCode, s.patientDependentNumber,
+        s.patientFirstName, s.patientMiddleName, s.patientLastName, s.patientSuffix,
+        s.submittedOtherCoverageCode, s.submittedPharmacyServiceType, s.submittedIngredientCost,
+        s.submittedUsualAndCustomaryCost, s.submittedDispensingFee, s.submittedGrossAmountDue,
+        s.originalChargeAmount, s.allowedAmount, s.paymentAmount, s.patientResponsibilityAmount, s.copayAmount,
+        s.deductibleAmount, s.coinsuranceAmount, s.discountAmount, s.ineligibleAmount,
+        s.otherPayerAllowedAmount, s.otherPayerPaidAmount,
+        s.withheldAmount, s.adjudicatedInterestAmount, s.adjudicatedTaxAmount,
+        s.calculatedIngredientPriceSource, s.calculatedIngredientPrice,
+        s.calculatedIngredientPriceDiscountRate, s.calculatedIngredientCost,
+        s.calculatedFlatSalesTaxAmount, s.calculatedPercentageSalesTaxAmount,
+        s.calculatedDispensingFee, s.calculatedNetworkAdministrationFee,
+        s.calculatedOtherPharmacyFee, s.calculatedInterest, s.calculatedPharmacyPayableAmount,
+        s.ahCalculatedIngredientPriceSource, s.ahCalculatedIngredientPrice,
+        s.ahCalculatedIngredientPriceDiscountRate, s.ahCalculatedIngredientCost,
+        s.ahCalculatedFlatSalesTaxAmount, s.ahCalculatedPercentageSalesTaxAmount,
+        s.ahCalculatedDispensingFee, s.ahCalculatedNetworkAdministrationFee,
+        s.ahCalculatedOtherPharmacyFee, s.ahCalculatedInterest, s.ahCalculatedPharmacyPayableAmount,
+        s._batch_id, s._file_id, s._client_code, s._spec_version, s._source_row_num,
+        s._claim_row_hash, s._cast_error_cols, s._staged_at
+    FROM Staging.claims_standardized s
+    LEFT JOIN ph_npi   n ON n.pharmacy_npi = s.pharmacyNpi AND n.rn = 1
+    LEFT JOIN ph_ncpdp d ON d.pharmacy_ncpdp_id = s.pharmacyNcpdpId AND d.rn = 1
+    LEFT JOIN pr       p ON p.prescriber_id = s.prescriberId
+                        AND ISNULL(p.prescriber_id_qualifier, '') = ISNULL(s.prescriberIdQualifier, '')
+                        AND p.rn = 1
+),
+m AS (
+    SELECT e.*,
+        CONCAT_WS(',',
+            CASE WHEN e.claimNumber IS NULL THEN 'claimNumber' END,
+            CASE WHEN e.ndc         IS NULL THEN 'ndc' END,
+            CASE WHEN e.fillDate    IS NULL THEN 'fillDate' END,
+            CASE WHEN e.rxNumber    IS NULL THEN 'rxNumber' END
+        ) AS dq_missing_core,
+        CONCAT_WS(',',
+            CASE WHEN e.source IS NULL THEN 'source' END,
+            CASE WHEN e.isTest IS NULL THEN 'isTest' END,
+            CASE WHEN e.ascellaClientId IS NULL THEN 'ascellaClientId' END,
+            CASE WHEN e.bin IS NULL THEN 'bin' END,
+            CASE WHEN e.networkId IS NULL THEN 'networkId' END,
+            CASE WHEN e.pharmacyNpi IS NULL THEN 'pharmacyNpi' END,
+            CASE WHEN e.pharmacyNcpdpId IS NULL THEN 'pharmacyNcpdpId' END,
+            CASE WHEN e.pharmacyState IS NULL THEN 'pharmacyState' END,
+            CASE WHEN e.claimNumber IS NULL THEN 'claimNumber' END,
+            CASE WHEN e.claimStatus IS NULL THEN 'claimStatus' END,
+            CASE WHEN e.pharmacyPaymentResponsibility IS NULL THEN 'pharmacyPaymentResponsibility' END,
+            CASE WHEN e.authorizationNumber IS NULL THEN 'authorizationNumber' END,
+            CASE WHEN e.rxNumber IS NULL THEN 'rxNumber' END,
+            CASE WHEN e.fillNumber IS NULL THEN 'fillNumber' END,
+            CASE WHEN e.prescriberIdQualifier IS NULL THEN 'prescriberIdQualifier' END,
+            CASE WHEN e.prescriberId IS NULL THEN 'prescriberId' END,
+            CASE WHEN e.fillDate IS NULL THEN 'fillDate' END,
+            CASE WHEN e.claimTransactionDate IS NULL THEN 'claimTransactionDate' END,
+            CASE WHEN e.dispensingChannel IS NULL THEN 'dispensingChannel' END,
+            CASE WHEN e.quantityDispensed IS NULL THEN 'quantityDispensed' END,
+            CASE WHEN e.daysSupply IS NULL THEN 'daysSupply' END,
+            CASE WHEN e.dawCode IS NULL THEN 'dawCode' END,
+            CASE WHEN e.ndc IS NULL THEN 'ndc' END,
+            CASE WHEN e.brandType IS NULL THEN 'brandType' END,
+            CASE WHEN e.multiSourceCode IS NULL THEN 'multiSourceCode' END,
+            CASE WHEN e.subscriberId IS NULL THEN 'subscriberId' END,
+            CASE WHEN e.subscriberFirstName IS NULL THEN 'subscriberFirstName' END,
+            CASE WHEN e.subscriberLastName IS NULL THEN 'subscriberLastName' END,
+            CASE WHEN e.patientRelationshipCode IS NULL THEN 'patientRelationshipCode' END,
+            CASE WHEN e.submittedOtherCoverageCode IS NULL THEN 'submittedOtherCoverageCode' END,
+            CASE WHEN e.submittedPharmacyServiceType IS NULL THEN 'submittedPharmacyServiceType' END,
+            CASE WHEN e.originalChargeAmount IS NULL THEN 'originalChargeAmount' END,
+            CASE WHEN e.allowedAmount IS NULL THEN 'allowedAmount' END
+        ) AS dq_missing_v2,
+        CONCAT_WS(',',
+            CASE WHEN e.calculatedPharmacyPayableAmount   IS NULL THEN 'calculatedPharmacyPayableAmount' END,
+            CASE WHEN e.ahCalculatedPharmacyPayableAmount IS NULL THEN 'ahCalculatedPharmacyPayableAmount' END
+        ) AS dq_missing_ah_required,
+        CONCAT_WS(',',
+            CASE WHEN e.calculatedInterest   IS NULL THEN 'calculatedInterest' END,
+            CASE WHEN e.ahCalculatedInterest IS NULL THEN 'ahCalculatedInterest' END
+        ) AS dq_conditional_ah_pending
+    FROM e
+),
+c AS (
+    SELECT m.*,
+        CASE
+            WHEN ISNULL(m._cast_error_cols, '') <> '' AND m._cast_error_cols LIKE '%daysSupply%' THEN 'DAYS_SUPPLY_NOT_INTEGER'
+            WHEN ISNULL(m._cast_error_cols, '') <> '' THEN 'CAST_ERROR'
+            WHEN m.dq_missing_core <> '' THEN 'MISSING_CORE'
+            WHEN m._spec_version = 'V2_CANONICAL' AND m.dq_missing_v2 <> '' THEN 'MISSING_REQUIRED_V2'
+        END AS dq_error_code
+    FROM m
+)
+SELECT c.*,
+    CAST(CASE WHEN c.dq_error_code IS NULL THEN 1 ELSE 0 END AS bit) AS is_valid,
+    CASE WHEN c.dq_error_code IS NOT NULL THEN 'REJECTED'
+         WHEN c.dq_missing_v2 <> '' THEN 'WARN_MISSING_REQUIRED'
+         ELSE 'OK' END AS dq_status,
+    CAST(CASE WHEN c.dq_error_code IS NULL AND c.dq_missing_v2 = '' AND c.dq_missing_ah_required = ''
+              AND c.paymentAmount IS NOT NULL
+              THEN 1 ELSE 0 END AS bit) AS is_settlement_ready,
+    ROW_NUMBER() OVER (PARTITION BY c._batch_id, c._claim_row_hash ORDER BY c._source_row_num) AS batch_rn
+FROM c;
