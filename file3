@@ -43,3 +43,56 @@ for client, table in clients.items():
     print("exact match :", df.filter(F.col("_batch_id") == batch_id).count())
     print("trimmed     :", df.filter(F.trim(F.col("_batch_id")) == str(batch_id).strip()).count())
     print("starts-with :", df.filter(F.col("_batch_id").like("4a85%")).count())
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+from pyspark.sql import functions as F
+
+clients = {"CBG_Claims": "bronze.tbl_cbg_claims_rawdata",
+           "Drexi_AMPS": "bronze.tbl_drexi_amps_claims_rawdata"}
+
+# 1) Bronze's real batch vs file_processing_control's batch
+bronze_batch = spark.table(clients["CBG_Claims"]).select("_batch_id").distinct().first()[0]
+fpc_batch = (spark.table("Control.file_processing_control")
+             .orderBy(F.desc("processed_at")).select("batch_id").first()[0])
+print("bronze _batch_id :", repr(bronze_batch))
+print("fpc batch_id     :", repr(fpc_batch))
+print("equal:", bronze_batch == fpc_batch)
+for i, (x, y) in enumerate(zip(str(bronze_batch), str(fpc_batch))):
+    if x != y:
+        print(f"  differs at position {i}: bronze={x!r} vs fpc={y!r}")
+
+# 2) Value check using Bronze's OWN batch id (never typed)
+cfg = (spark.table("Control.column_mapping_config")
+       .filter("is_current AND is_active").collect())
+
+for r in cfg:
+    if r.target_column in ("submittedOtherCoverageCode", "daysSupply"):
+        df = spark.table(clients[r.client_code]).filter(F.col("_batch_id") == bronze_batch)
+        print(f"\n{r.client_code}: {r.source_column_name} -> {r.target_column} | rule={r.transform_rule} | bronze rows={df.count()}")
+        (df.select(F.col(f"`{r.source_column_name}`").alias("value"),
+                   F.length(F.col(f"`{r.source_column_name}`")).alias("len"))
+           .distinct().show(20, truncate=False))
