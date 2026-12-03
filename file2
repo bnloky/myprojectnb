@@ -1,0 +1,38 @@
+from pyspark.sql import functions as F
+
+# client_code -> bronze table (from client_config)
+clients = {}
+for r in spark.table("Control.client_config").filter("is_current AND is_active").collect():
+    bname = r.bronze_table_name if "." in r.bronze_table_name else f"bronze.{r.bronze_table_name}"
+    clients[r.client_code] = bname
+
+cfg = (spark.table("Control.column_mapping_config")
+       .filter("is_current AND is_active").collect())
+
+for r in cfg:
+    if (r.transform_rule or "").upper() == "CONSTANT":
+        continue
+    src = (r.source_column_name or "").lower()
+    cols = spark.table(clients[r.client_code]).columns
+    if src in [c.lower() for c in cols]:
+        continue  # already correct
+
+    # Real column = the Bronze column that starts with the truncated seed name
+    cands = [c for c in cols if c.lower().startswith(src)]
+
+    if len(cands) == 1:
+        spark.sql(f"""
+            UPDATE Control.column_mapping_config
+            SET source_column_name = '{cands[0]}'
+            WHERE client_code = '{r.client_code}' AND target_column = '{r.target_column}'
+        """)
+        print(f"FIXED   {r.client_code}: {r.source_column_name} -> {cands[0]}  (target {r.target_column})")
+    else:
+        print(f"CHECK   {r.client_code}: {r.source_column_name} -> {r.target_column} | candidates: {cands}")
+        if r.target_column != "claimNumber":   # never deactivate the core claim number
+            spark.sql(f"""
+                UPDATE Control.column_mapping_config
+                SET is_active = false
+                WHERE client_code = '{r.client_code}' AND target_column = '{r.target_column}'
+            """)
+            print(f"        deactivated for now (target {r.target_column})")
