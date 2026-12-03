@@ -66,7 +66,7 @@ if filled == 0:
     return {"client": client_code, "status": "NOT_WRITTEN_ALL_NULL", "rows_in": n_in, "rows_staged": 0}
 
 wh_cols = [r.COLUMN_NAME for r in (
-    spark.read.synapsesql(f"{WAREHOUSE}.INFORMATION_SCHEMA.COLUMNS")
+    spark.read.synapsesql("OneClaim.INFORMATION_SCHEMA.COLUMNS")
     .filter("TABLE_SCHEMA = 'Staging' AND TABLE_NAME = 'claims_standardized'")
     .orderBy("ORDINAL_POSITION")
     .select("COLUMN_NAME").collect()
