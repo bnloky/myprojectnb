@@ -37,7 +37,7 @@ BEGIN
 
         -- 2) Valid, first-in-batch, not already in Silver -> Silver (append-only)
         INSERT INTO Silver.enterprise_claims
-            (source, isTest, reference, ascellaClientId, bin, pcn, groupId, subgroupId, networkId,
+            (source, isTest, claimExternalId, ascellaClientCode, bin, pcn, groupNumber, subgroupId, networkId,
              pharmacyNpi, pharmacyNcpdpId, ahPharmacyId, pharmacyName, pharmacyState,
              claimNumber, ahClaimId, claimStatus, ahClaimStatusCode, originalClaimNumber, ahOriginalClaimId,
              pharmacyPaymentResponsibility, authorizationNumber, rxNumber, fillNumber, priorAuthorizationNumber,
@@ -64,7 +64,7 @@ BEGIN
              _silver_load_id, _batch_id, _file_id, _client_code, _spec_version, _source_row_num,
              _claim_row_hash, _dq_status, _is_settlement_ready, _ingested_at)
         SELECT
-             v.source, v.isTest, v.reference, v.ascellaClientId, v.bin, v.pcn, v.groupId, v.subgroupId, v.networkId,
+             v.source, v.isTest, v.claimExternalId, v.ascellaClientCode, v.bin, v.pcn, v.groupNumber, v.subgroupId, v.networkId,
              v.pharmacyNpi, v.pharmacyNcpdpId, v.ahPharmacyId, v.pharmacyName, v.pharmacyState,
              v.claimNumber, v.ahClaimId, v.claimStatus, v.ahClaimStatusCode, v.originalClaimNumber, v.ahOriginalClaimId,
              v.pharmacyPaymentResponsibility, v.authorizationNumber, v.rxNumber, v.fillNumber, v.priorAuthorizationNumber,
