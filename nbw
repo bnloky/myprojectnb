@@ -34,6 +34,32 @@ WHERE batch_id = '4a85262e-bb0f-4efb-bda2-40c31a4bdabf';
 
 
 DECLARE @b varchar(64) = '4a85262e-bb0f-4efb-bda2-40c31a4bdabf';
+
+
+
+
+
+
+
+
+from pyspark.sql import functions as F
+
+# batch_id here is the variable set by the Main cell (NB_02's batch)
+print("Checking batch:", batch_id)
+
+clients = {"CBG_Claims": "bronze.tbl_cbg_claims_rawdata",
+           "Drexi_AMPS": "bronze.tbl_drexi_amps_claims_rawdata"}
+
+cfg = (spark.table("Control.column_mapping_config")
+       .filter("is_current AND is_active").collect())
+
+for r in cfg:
+    if r.target_column in ("submittedOtherCoverageCode", "daysSupply"):
+        df = spark.table(clients[r.client_code]).filter(F.col("_batch_id") == batch_id)
+        print(f"\n{r.client_code}: {r.source_column_name} -> {r.target_column} | rule={r.transform_rule} | bronze rows={df.count()}")
+        (df.select(F.col(f"`{r.source_column_name}`").alias("value"),
+                   F.length(F.col(f"`{r.source_column_name}`")).alias("len"))
+           .distinct().show(20, truncate=False))
 SELECT _client_code, is_valid, dq_error_code, dq_status, COUNT(*) AS rows
 FROM Staging.vw_claims_enriched
 WHERE _batch_id = @b
