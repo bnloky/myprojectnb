@@ -192,7 +192,72 @@ def stage_client(client_code, bronze_name, batch_id):
     aligned.write.mode("append").synapsesql(STAGING_TABLE)
 
     print(f"{client_code}: rows_in={n_in} rows_staged={n_out} rows_with_cast_errors={n_err}")
-    (out.filter(F.col("_cast_error_cols").isNotNull())
-        .select(F.explode(F.split("_cast_error_cols", ",")).alias("column"))
-        .groupBy("column").count().show(truncate=False))
-    return {"client": client_code, "status": "STAGED", "rows_in": n_in, "rows_staged": n_out, "cast_error_rows": n_err}
+
+
+
+
+
+from pyspark.sql import functions as F
+
+print("Default lakehouse tables visible:", [t.name for t in spark.catalog.listTables("Control")])
+
+cc = spark.table("Control.client_config").select("client_code", "bronze_table_name", "is_current", "is_active").collect()
+print("\nclient_config rows:")
+for r in cc:
+    print("  ", repr(r.client_code), "|", r.bronze_table_name, "| current:", r.is_current, "| active:", r.is_active)
+
+mc = spark.table("Control.column_mapping_config").groupBy("client_code", "is_current", "is_active").count().collect()
+print("\ncolumn_mapping_config rows:")
+for r in mc:
+    print("  ", repr(r.client_code), "| current:", r.is_current, "| active:", r.is_active, "| rows:", r["count"])
+
+
+
+
+
+# ---- Main ----
+def latest_batch():
+    r = (spark.table("Control.file_processing_control")
+         .filter(F.col("status") == "SUCCESS")
+         .orderBy(F.col("processed_at").desc_nulls_last())
+         .select("batch_id").first())
+    return r["batch_id"] if r else None
+
+batch_id = p_batch_id or latest_batch()
+if not batch_id:
+    raise ValueError("No batch_id supplied and no SUCCESS batch found in Control.file_processing_control")
+print("Batch:", batch_id)
+
+clients = spark.table("Control.client_config").filter(F.col("is_current") & F.col("is_active"))
+if p_client_code:
+    clients = clients.filter(F.col("client_code") == p_client_code)
+
+print("Clients to process:")
+for r in clients.select("client_code", "bronze_table_name").collect():
+    print(" ", r.client_code, "->", r.bronze_table_name)
+
+results = []
+for row in clients.select("client_code", "bronze_table_name").collect():
+    bname = row.bronze_table_name if "." in row.bronze_table_name else f"bronze.{row.bronze_table_name}"
+    if not spark.catalog.tableExists(bname):
+        print(f"SKIP {row.client_code}: Bronze table '{bname}' not found. Check Control.client_config.bronze_table_name")
+        results.append({"client": row.client_code, "status": "BRONZE_TABLE_NOT_FOUND"})
+        continue
+    print("Bronze Count:", spark.table(bname).count())
+    try:
+        results.append(stage_client(row.client_code, bname, batch_id))
+    except ValueError as e:
+        msg = str(e)
+        if msg.startswith("No active mapping rows for client"):
+            status = "NO_ACTIVE_MAPPING"
+        elif msg.startswith("Duplicate target columns for"):
+            status = "DUPLICATE_TARGET_COLUMNS"
+        elif "source column" in msg and "not in" in msg:
+            status = "MAPPING_SOURCE_COLUMN_NOT_FOUND"
+        else:
+            raise
+        print(f"SKIP {row.client_code}: {msg}")
+        results.append({"client": row.client_code, "status": status, "detail": msg})
+
+print(results)
+print(f"Next (run in OneClaim, NOT in this notebook): EXEC Silver.usp_Promote_To_Silver @batch_id = '{batch_id}';")
