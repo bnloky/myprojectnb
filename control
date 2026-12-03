@@ -1,0 +1,15 @@
+tables = [
+    "Control.watermark_control",
+    "Control.reconciliation_log",
+    "Control.file_processing_control",
+    "Control.file_ingestion_config",
+    "Control.file_exception_log",
+    "Control.batch_run_control",
+]
+
+for t in tables:
+    if spark.catalog.tableExists(t):
+        spark.sql(f"DELETE FROM {t}")
+        print(t, spark.table(t).count())
+    else:
+        print("MISSING", t)
