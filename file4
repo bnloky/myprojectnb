@@ -22,3 +22,45 @@ EXEC Silver.usp_Promote_To_Silver @batch_id = @b;
 -- c) Confirm
 SELECT client_code, COUNT(*) AS silver_rows FROM Silver.enterprise_claims GROUP BY client_code;
 SELECT TOP 5 * FROM Silver.promote_log ORDER BY logged_at DESC;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+-- 1) Check first: expect 18 rows with is_valid = 1
+SELECT client_code, is_valid, dq_status, COUNT(*) AS n
+FROM Staging.vw_claims_enriched
+GROUP BY client_code, is_valid, dq_status;
+
+-- 2) Promote (batch auto-picked — no typing)
+DECLARE @b NVARCHAR(36) = (SELECT TOP 1 batch_id FROM Staging.claims_standardized);
+EXEC Silver.usp_Promote_To_Silver @batch_id = @b;
+
+-- 3) Confirm: expect CBG 9 + Drexi 9
+SELECT client_code, COUNT(*) AS silver_rows
+FROM Silver.enterprise_claims
+GROUP BY client_code;
