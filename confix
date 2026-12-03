@@ -11,3 +11,13 @@ missing = [(r.client_code, r.source_column_name, r.target_column)
            and r.transform_rule != "CONSTANT"
            and (r.source_column_name or "").lower() not in [c.lower() for c in cols.get(r.client_code, [])]]
 print("All missing active sources:", missing)
+
+
+
+UPDATE Control.column_mapping_config
+SET source_column_name = 'pharmacy_npi'
+WHERE client_code = 'CBG_Claims' AND target_column = 'pharmacyNpi';
+
+UPDATE Control.column_mapping_config
+SET source_column_name = 'prescriber_id_qlfr'
+WHERE client_code = 'Drexi_AMPS' AND target_column = 'prescriberIdQualifier';
