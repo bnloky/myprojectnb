@@ -22,3 +22,12 @@ def clean(c):
     t = F.trim(c.cast("string"))
     t = F.when(t.rlike(r"^-?[0-9]+\.0+$"), F.regexp_replace(t, r"\.0+$", "")).otherwise(t)
     return F.when(F.upper(t).isin("", "NULL"), F.lit(None).cast("string")).otherwise(t)
+
+
+
+
+DELETE FROM Staging.claims_standardized
+WHERE _batch_id = '4a85262e-bb0f-4efb-bda2-40c31a4bdabf';
+
+DELETE FROM Error.claims_quarantine
+WHERE batch_id = '4a85262e-bb0f-4efb-bda2-40c31a4bdabf';
