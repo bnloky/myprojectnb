@@ -1,0 +1,23 @@
+SELECT batch_id, client_code, COUNT(*) AS rows_staged
+FROM Staging.claims_standardized
+GROUP BY batch_id, client_code
+ORDER BY rows_staged DESC;
+
+
+
+from pyspark.sql import functions as F
+
+clients = {"CBG_Claims": "bronze.tbl_cbg_claims_rawdata",
+           "Drexi_AMPS": "bronze.tbl_drexi_amps_claims_rawdata"}
+
+for client, table in clients.items():
+    df = spark.table(table)
+    print(f"\n=== {client} ({table}) total rows = {df.count()} ===")
+    (df.groupBy("_batch_id").count()
+       .orderBy(F.desc("count")).show(10, truncate=False))
+
+print("\n=== Latest file_processing_control ===")
+(spark.table("Control.file_processing_control")
+ .orderBy(F.desc("processed_at"))
+ .select("client_code", "source_file_name", "file_batch_id", "load_status", "processed_at")
+ .show(10, truncate=False))
