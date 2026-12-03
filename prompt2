@@ -47,4 +47,14 @@ WHERE client_code = 'Drexi_AMPS_Claims'
   AND lower(source_column_name) <> 'paymentamount';
 
 ###############################################################################
+UPDATE Control.column_mapping_config
+SET source_column_name = 'real_bronze_column_name'
+WHERE client_code = 'CBG_Claims'
+  AND target_column = 'claimNumber';
+
+#########################################################
+DELETE FROM Staging.claims_standardized
+WHERE _batch_id = 'b2c70e82-1083-4d12-9900-69506585a025';
+#######################################################
+
 
