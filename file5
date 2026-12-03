@@ -3,3 +3,24 @@ print(inspect.signature(apply_rule))
 print(inspect.getsource(apply_rule))
 print(inspect.signature(stage_client))
 print(inspect.getsource(stage_client))
+
+
+
+
+
+
+
+
+
+
+
+
+# Extra check: both parts of every entry must be strings
+for i, (n, t) in enumerate(STAGING_COLUMNS):
+    if not isinstance(n, str) or not isinstance(t, str):
+        print("BAD TYPE ENTRY", i, repr((n, t)))
+print("type check done")
+
+# Direct call - no try/except, so we get the real traceback + line number
+result = stage_client("Drexi_AMPS", "bronze.tbl_drexi_amps_claims_rawdata", batch_id)
+print(result)
