@@ -21,3 +21,25 @@ print("\n=== Latest file_processing_control ===")
  .orderBy(F.desc("processed_at"))
  .select("client_code", "source_file_name", "file_batch_id", "load_status", "processed_at")
  .show(10, truncate=False))
+
+
+
+
+
+from pyspark.sql import functions as F
+
+print("batch_id variable:", repr(batch_id), "| len =", len(str(batch_id)))
+
+clients = {"CBG_Claims": "bronze.tbl_cbg_claims_rawdata",
+           "Drexi_AMPS": "bronze.tbl_drexi_amps_claims_rawdata"}
+
+for client, table in clients.items():
+    df = spark.table(table)
+    print(f"\n=== {client} ===")
+    (df.select(F.col("_batch_id"),
+               F.length(F.col("_batch_id")).alias("len"),
+               F.hex(F.col("_batch_id")).alias("hex_value"))
+       .distinct().show(5, truncate=False))
+    print("exact match :", df.filter(F.col("_batch_id") == batch_id).count())
+    print("trimmed     :", df.filter(F.trim(F.col("_batch_id")) == str(batch_id).strip()).count())
+    print("starts-with :", df.filter(F.col("_batch_id").like("4a85%")).count())
