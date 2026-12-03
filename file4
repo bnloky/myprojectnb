@@ -160,3 +160,61 @@ if not found:
 # Also show the clean() function as loaded in this session
 import inspect
 print(inspect.getsource(clean))
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+import inspect
+print(inspect.getsource(max_len))
+print(inspect.getsource(to_spark_type))
+
+bronze_df = spark.table("bronze.tbl_drexi_amps_claims_rawdata").filter(F.col("_batch_id") == batch_id)
+bcols = {c.lower(): c for c in bronze_df.columns}
+cfg = (spark.table("Control.column_mapping_config")
+       .filter((F.col("client_code") == "Drexi_AMPS") & F.col("is_current") & F.col("is_active"))
+       .collect())
+
+for r in cfg:
+    tgt = r.target_column
+    rule = (r.transform_rule or "PASSTHROUGH").upper()
+    sql_t = TYPE_OF[tgt]
+    print(f"\nTRY tgt={tgt} rule={rule!r} param={r.transform_param!r} sql_t={sql_t!r}", flush=True)
+    spark_t = to_spark_type(sql_t)
+    print("  spark_t =", spark_t, "| max_len =", max_len(sql_t), flush=True)
+    if rule == "CONSTANT":
+        e = F.lit(r.transform_param).cast(spark_t)
+        print("  OK (CONSTANT)", flush=True)
+        continue
+    src = (r.source_column_name or "").lower()
+    v = clean(F.col(f"`{bcols[src]}`"))
+    print("  clean OK", flush=True)
+    typed = apply_rule(v, rule, r.transform_param)
+    print("  apply_rule OK", flush=True)
+    ml = max_len(sql_t)
+    if ml:
+        typed = F.when(F.length(typed) <= ml, typed)
+        typed = typed.cast(spark_t)
+    print("  OK", flush=True)
+
+print("\nALL MAPPINGS OK")
