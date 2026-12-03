@@ -7,6 +7,7 @@
     ("submittedOtherCoverageCode", "char(2)")   # was char(1)
 
 
+DELETE FROM Error.claims_quarantine WHERE batch_id LIKE '4e85%';
 
 
     -- a) View must now say valid
