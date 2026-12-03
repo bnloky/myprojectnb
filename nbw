@@ -1,0 +1,14 @@
+from pyspark.sql import functions as F
+
+batch_id = "4a85262e-bb0f-4efb-bda2-40c31a4bdabf"
+clients = {"CBG_Claims": "bronze.tbl_cbg_claims_rawdata",
+           "Drexi_AMPS": "bronze.tbl_drexi_amps_claims_rawdata"}
+
+cfg = (spark.table("Control.column_mapping_config")
+       .filter("is_current AND is_active").collect())
+
+for r in cfg:
+    if r.target_column in ("submittedOtherCoverageCode", "daysSupply"):
+        df = spark.table(clients[r.client_code]).filter(F.col("_batch_id") == batch_id)
+        print(f"\n{r.client_code}: {r.source_column_name} -> {r.target_column} | rule={r.transform_rule}")
+        df.select(F.col(f"`{r.source_column_name}`").alias("value")).distinct().show(20, truncate=False)
