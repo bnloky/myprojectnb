@@ -1,0 +1,5 @@
+# ---- Parameters cell ----
+p_batch_id = ""        # blank = latest SUCCESS batch in Control.file_processing_control
+p_client_code = ""     # blank = all active clients
+
+
