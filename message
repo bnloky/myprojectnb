@@ -1,0 +1,9 @@
+Hi G, thanks for reviewing both tables and sharing your feedback. A few clarifications on the remaining changes:
+
+1. **correlationId:** This column is not included in the Enterprise Claims Specification Excel file, which I’m using as the reference for source-to-target mapping. Could you confirm the source and expected mapping for this field?
+2. **dispensingChannel:** This column is included in the specification file. The sample files also contain `mail_or_retail`, which I’m mapping to `dispensingChannel`. Could you confirm whether we still want to remove it?
+3. **pharmacyPaymentResponsibility:** Microsoft Fabric Warehouse does not support `TINYINT` as a persisted column data type and recommends `SMALLINT` as the alternative. That’s why I retained `SMALLINT`.
+4. **ascellaClientCode:** I’ll rename it to `clientCode` and change the data type to `VARCHAR`.
+5. **\_client_code:** Agreed. It currently identifies the source feed rather than the actual client code. I’ll rename it to `_source_feed` to avoid confusion.
+
+I’ll incorporate the confirmed changes across both Staging and Silver layers and align the corresponding mappings accordingly. Thanks!
