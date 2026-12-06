@@ -6,3 +6,12 @@ SELECT COALESCE(_client_code, '(null)') AS feed, COUNT(*) AS n
 FROM Staging.claims_standardized
 GROUP BY COALESCE(_client_code, '(null)')
 ORDER BY n DESC;
+
+
+
+
+SELECT * INTO Staging.claims_standardized_bak_20261207
+FROM Staging.claims_standardized;
+
+SELECT * INTO Silver.enterprise_claims_bak_20261207
+FROM Silver.enterprise_claims;
