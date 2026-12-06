@@ -62,7 +62,6 @@ SELECT COUNT(*) AS silver_rows  FROM Silver.enterprise_claims;
 SELECT
   SUM(CASE WHEN clientCode IS NOT NULL THEN 1 ELSE 0 END)    AS clientCode_filled,
   SUM(CASE WHEN _source_feed IS NOT NULL THEN 1 ELSE 0 END)  AS source_feed_filled,
-  SUM(CASE WHEN correlationId IS NOT NULL THEN 1 ELSE 0 END) AS correlation_filled
 FROM Staging.claims_standardized;
 
 SELECT _source_feed, COUNT(*) AS n
