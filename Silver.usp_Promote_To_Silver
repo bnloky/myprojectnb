@@ -77,6 +77,10 @@ SELECT TOP 5 clientCode, _source_feed, correlationId, claimNumber, is_valid, dq_
 FROM Staging.vw_claims_enriched;
 
 
+DROP PROCEDURE IF EXISTS Silver.usp_Promote_To_Silver;
+
+
+
 
 
 
