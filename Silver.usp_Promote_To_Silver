@@ -36,3 +36,14 @@ ALTER TABLE Silver.enterprise_claims ADD _source_feed  VARCHAR(64) NULL;
 
 
 
+UPDATE Staging.claims_standardized
+SET clientCode = COALESCE(clientCode, CAST(ascellaClientCode AS VARCHAR(64)))
+WHERE clientCode IS NULL AND ascellaClientCode IS NOT NULL;
+
+UPDATE Staging.claims_standardized
+SET _source_feed = COALESCE(_source_feed, _client_code)
+WHERE _source_feed IS NULL AND _client_code IS NOT NULL;
+
+
+
+
