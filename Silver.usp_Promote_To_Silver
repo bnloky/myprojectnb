@@ -70,6 +70,10 @@ GROUP BY _source_feed
 ORDER BY n DESC;
 
 
+DROP VIEW IF EXISTS Staging.vw_claims_enriched;
+
+
+
 
 
 
