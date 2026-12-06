@@ -15,3 +15,10 @@ FROM Staging.claims_standardized;
 
 SELECT * INTO Silver.enterprise_claims_bak_20261207
 FROM Silver.enterprise_claims;
+
+
+
+SELECT 'Staging_live' AS t, COUNT(*) FROM Staging.claims_standardized
+UNION ALL SELECT 'Staging_bak', COUNT(*) FROM Staging.claims_standardized_bak_20261207
+UNION ALL SELECT 'Silver_live', COUNT(*) FROM Silver.enterprise_claims
+UNION ALL SELECT 'Silver_bak', COUNT(*) FROM Silver.enterprise_claims_bak_20261207;
