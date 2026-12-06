@@ -80,6 +80,21 @@ FROM Staging.vw_claims_enriched;
 DROP PROCEDURE IF EXISTS Silver.usp_Promote_To_Silver;
 
 
+-- rename target for active mappings
+UPDATE Control.column_mapping_config
+SET target_column = 'clientCode',
+    target_data_type = 'varchar(64)',
+    transform_rule = 'PASSTHROUGH'
+WHERE target_column = 'ascellaClientCode'
+  AND is_current = true;
+
+-- stop staging dispensingChannel
+UPDATE Control.column_mapping_config
+SET is_active = false
+WHERE target_column = 'dispensingChannel'
+  AND is_current = true;
+
+
 
 
 
