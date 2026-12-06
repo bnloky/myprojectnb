@@ -1,3 +1,5 @@
+
+
 SELECT 'Staging' AS layer, COUNT(*) AS n FROM Staging.claims_standardized
 UNION ALL
 SELECT 'Silver', COUNT(*) FROM Silver.enterprise_claims;
@@ -22,3 +24,10 @@ SELECT 'Staging_live' AS t, COUNT(*) FROM Staging.claims_standardized
 UNION ALL SELECT 'Staging_bak', COUNT(*) FROM Staging.claims_standardized_bak_20261207
 UNION ALL SELECT 'Silver_live', COUNT(*) FROM Silver.enterprise_claims
 UNION ALL SELECT 'Silver_bak', COUNT(*) FROM Silver.enterprise_claims_bak_20261207;
+
+
+ALTER TABLE Staging.claims_standardized ADD clientCode    VARCHAR(64) NULL;
+ALTER TABLE Staging.claims_standardized ADD _source_feed  VARCHAR(64) NULL;
+ALTER TABLE Staging.claims_standardized ADD correlationId VARCHAR(36) NULL;
+
+
