@@ -46,4 +46,17 @@ WHERE _source_feed IS NULL AND _client_code IS NOT NULL;
 
 
 
+UPDATE Staging.Silver.enterprise_claims
+SET clientCode = COALESCE(clientCode, CAST(ascellaClientCode AS VARCHAR(64)))
+WHERE clientCode IS NULL AND ascellaClientCode IS NOT NULL;
+
+UPDATE Staging.Silver.enterprise_claims
+SET _source_feed = COALESCE(_source_feed, _client_code)
+WHERE _source_feed IS NULL AND _client_code IS NOT NULL;
+
+
+
+
+
+
 
