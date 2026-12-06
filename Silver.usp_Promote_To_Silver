@@ -28,6 +28,11 @@ UNION ALL SELECT 'Silver_bak', COUNT(*) FROM Silver.enterprise_claims_bak_202612
 
 ALTER TABLE Staging.claims_standardized ADD clientCode    VARCHAR(64) NULL;
 ALTER TABLE Staging.claims_standardized ADD _source_feed  VARCHAR(64) NULL;
-ALTER TABLE Staging.claims_standardized ADD correlationId VARCHAR(36) NULL;
+
+
+
+ALTER TABLE Silver.enterprise_claims ADD clientCode    VARCHAR(64) NULL;
+ALTER TABLE Silver.enterprise_claims ADD _source_feed  VARCHAR(64) NULL;
+
 
 
