@@ -96,6 +96,13 @@ WHERE target_column = 'dispensingChannel'
 
 
 
+SELECT client_code, source_column_name, target_column, transform_rule, is_active
+FROM Control.column_mapping_config
+WHERE target_column IN ('clientCode', 'ascellaClientCode', 'dispensingChannel')
+  AND is_current = true;
+
+
+
 
 
 
