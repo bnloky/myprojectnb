@@ -102,6 +102,10 @@ WHERE target_column IN ('clientCode', 'ascellaClientCode', 'dispensingChannel')
   AND is_current = true;
 
 
+clientCode
+varchar(64)
+
+
 
 
 
