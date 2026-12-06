@@ -73,6 +73,10 @@ ORDER BY n DESC;
 DROP VIEW IF EXISTS Staging.vw_claims_enriched;
 
 
+SELECT TOP 5 clientCode, _source_feed, correlationId, claimNumber, is_valid, dq_status
+FROM Staging.vw_claims_enriched;
+
+
 
 
 
