@@ -1,0 +1,17 @@
+# 1) What lakehouses / catalogs can this notebook see?
+print("catalogs:")
+spark.sql("SHOW CATALOGS").show(50, truncate=False)
+
+# 2) Schemas in the likely lakehouse (try both spellings)
+for cat in ["LH_EnterPrise_Claims_2", "LH_Enterprize_Claims", "LH_EnterPrise_Claims"]:
+    try:
+        print(f"\n=== schemas in {cat} ===")
+        spark.sql(f"SHOW SCHEMAS IN `{cat}`").show(50, truncate=False)
+    except Exception as e:
+        print(f"{cat}: NOT VISIBLE -> {e}")
+
+# 3) Tables under bronze / Bronze (after you see which catalog exists)
+# Uncomment and put the catalog that worked above:
+# cat = "LH_EnterPrise_Claims_2"
+# spark.sql(f"SHOW TABLES IN `{cat}`.bronze").show(100, truncate=False)
+# spark.sql(f"SHOW TABLES IN `{cat}`.Bronze").show(100, truncate=False)
