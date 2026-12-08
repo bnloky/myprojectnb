@@ -25,3 +25,42 @@ FROM Staging.claims_standardized;
 SELECT COUNT(*) AS n,
        SUM(CASE WHEN correlationId IS NULL THEN 1 ELSE 0 END) AS nulls
 FROM Silver.enterprise_claims;
+
+
+
+##############################################
+IF NOT EXISTS (
+    SELECT 1
+    FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA = 'Staging'
+      AND TABLE_NAME = 'claims_standardized'
+      AND COLUMN_NAME = 'correlationId'
+)
+BEGIN
+    ALTER TABLE [Staging].[claims_standardized]
+        ADD [correlationId] VARCHAR(36) NULL;
+END;
+
+IF NOT EXISTS (
+    SELECT 1
+    FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA = 'Silver'
+      AND TABLE_NAME = 'enterprise_claims'
+      AND COLUMN_NAME = 'correlationId'
+)
+BEGIN
+    ALTER TABLE [Silver].[enterprise_claims]
+        ADD [correlationId] VARCHAR(36) NULL;
+END;
+
+IF NOT EXISTS (
+    SELECT 1
+    FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA = 'Error'
+      AND TABLE_NAME = 'claims_quarantine'
+      AND COLUMN_NAME = 'correlationId'
+)
+BEGIN
+    ALTER TABLE [Error].[claims_quarantine]
+        ADD [correlationId] VARCHAR(36) NULL;
+END;
