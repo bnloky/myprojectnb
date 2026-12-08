@@ -1,0 +1,27 @@
+-- 1) Add column if missing
+IF COL_LENGTH('Staging.claims_standardized', 'correlationId') IS NULL
+    ALTER TABLE Staging.claims_standardized ADD correlationId VARCHAR(36) NULL;
+
+IF COL_LENGTH('Silver.enterprise_claims', 'correlationId') IS NULL
+    ALTER TABLE Silver.enterprise_claims ADD correlationId VARCHAR(36) NULL;
+
+IF COL_LENGTH('Error.claims_quarantine', 'correlationId') IS NULL
+    ALTER TABLE Error.claims_quarantine ADD correlationId VARCHAR(36) NULL;
+
+-- 2) Backfill existing rows (Option A)
+UPDATE Staging.claims_standardized
+SET correlationId = LOWER(CONVERT(VARCHAR(36), NEWID()))
+WHERE correlationId IS NULL;
+
+UPDATE Silver.enterprise_claims
+SET correlationId = LOWER(CONVERT(VARCHAR(36), NEWID()))
+WHERE correlationId IS NULL;
+
+-- 3) Check
+SELECT COUNT(*) AS n,
+       SUM(CASE WHEN correlationId IS NULL THEN 1 ELSE 0 END) AS nulls
+FROM Staging.claims_standardized;
+
+SELECT COUNT(*) AS n,
+       SUM(CASE WHEN correlationId IS NULL THEN 1 ELSE 0 END) AS nulls
+FROM Silver.enterprise_claims;
