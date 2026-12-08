@@ -60,6 +60,10 @@ IF NOT EXISTS (
       AND TABLE_NAME = 'claims_quarantine'
       AND COLUMN_NAME = 'correlationId'
 )
+
+
+######################################
+    F.expr("lower(uuid())").alias("correlationId"),
 BEGIN
     ALTER TABLE [Error].[claims_quarantine]
         ADD [correlationId] VARCHAR(36) NULL;
