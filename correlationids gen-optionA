@@ -64,7 +64,7 @@ IF NOT EXISTS (
 
 ######################################
     F.expr("lower(uuid())").alias("correlationId"),
-BEGIN
-    ALTER TABLE [Error].[claims_quarantine]
-        ADD [correlationId] VARCHAR(36) NULL;
-END;
+################################################
+    # Option A guard: table has correlationId — DF must have it too
+    if "correlationId" not in out.columns:
+        out = out.withColumn("correlationId", F.expr("lower(uuid())"))
