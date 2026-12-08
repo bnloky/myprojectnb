@@ -1,0 +1,380 @@
+================================================================================
+ENTERPRISE CLAIMS — correlationId DESIGN NOTE
+Option A (current) vs Option B (future)
+================================================================================
+Project          : Enterprise Claims / OneClaim (Microsoft Fabric)
+Layers           : Bronze (Lakehouse) → Staging (Warehouse) → Silver (Warehouse)
+Document purpose : Team discussion, decision record, and future Option B notes
+Status           : Option A selected for implementation now; Option B deferred
+================================================================================
+
+
+1. PURPOSE OF correlationId
+--------------------------------------------------------------------------------
+correlationId is an INTERNAL Ascella technical identifier for a claim ROW.
+
+It is used so the same row can be referred to consistently across:
+  - Staging
+  - Staging enriched view
+  - Silver
+  - Quarantine / error paths
+  - Support tickets, logs, reprocessing discussions
+  - Future downstream processes (settlement, APIs, etc.)
+
+IMPORTANT:
+  - correlationId is NOT in the Enterprise Claims Specification Excel
+    (source-to-target business mapping).
+  - It is NOT supplied by client files (CBG, Drexi/AMPS, Logic, etc.).
+  - It is a PLATFORM / MEDALLION technical column — same class of field as
+    _batch_id, _claim_row_hash, _source_feed (technical lineage fields).
+
+Document it in an internal technical addendum, not as a client mapping row
+in Control.column_mapping_config.
+
+
+2. WHAT PROBLEM IT SOLVES
+--------------------------------------------------------------------------------
+Without correlationId, teams must refer to rows using mixed keys such as:
+  - claimNumber + fillDate + ndc + feed
+  - _batch_id + _source_row_num
+  - _claim_row_hash
+
+Those are useful, but:
+  - Business keys may be incomplete or not yet signed off
+  - Batch / row numbers change across reloads
+  - Hash changes when content changes
+
+correlationId gives a single handle: "this row in our platform."
+
+
+3. RELATED KEYS (DO NOT CONFUSE)
+--------------------------------------------------------------------------------
+Key                 | Answers                         | Stable across re-stage?
+--------------------|---------------------------------|-------------------------
+_batch_id           | Which pipeline / load run       | No (new run = new batch)
+_source_feed        | Which feed (CBG / Drexi / Logic)| Yes for that feed name
+_source_row_num     | Position in the source file     | Only for that file version
+_claim_row_hash     | Same raw payload content?       | Yes if content unchanged
+correlationId       | This enterprise row handle      | Depends on Option A vs B
+
+Keep BOTH _claim_row_hash AND correlationId.
+  - Hash  = idempotency / duplicate detection / "same bytes?"
+  - correlationId = human & system row reference across processes
+
+
+4. WHERE IT IS CREATED (COMMON TO BOTH OPTIONS)
+--------------------------------------------------------------------------------
+Recommended mint point: NB_02 (Bronze → Warehouse Staging)
+
+Flow:
+  Source file
+    → NB_01 → Bronze
+         (raw client columns + load technical columns;
+          correlationId NOT required from file)
+    → NB_02 → Staging
+         (GENERATE correlationId here — once per staged row)
+    → Staging.vw_claims_enriched
+         (PASS-THROUGH only — never generate new id in the view)
+    → Silver.usp_Promote_To_Silver
+         (COPY same correlationId into Silver and Quarantine;
+          never NEWID()/uuid() again in the procedure)
+
+Why Staging (NB_02), not Bronze?
+  - First layer where the row becomes a canonical enterprise claim shape
+  - Mapping, casts, and DQ attach here
+  - Silver and quarantine should inherit identity, not invent a second one
+
+
+================================================================================
+5. OPTION A — NEW RANDOM GUID EACH TIME THE ROW IS STAGED
+================================================================================
+(SELECTED FOR CURRENT IMPLEMENTATION)
+
+5.1 Definition
+--------------------------------------------------------------------------------
+When NB_02 writes a row to Staging, it assigns:
+  correlationId = lower(uuid())     -- random GUID per row
+
+That value is copied unchanged to:
+  - Staging view
+  - Silver.enterprise_claims
+  - Error.claims_quarantine (when rejected)
+
+If Staging rows for a batch are deleted and NB_02 runs again for the same
+business claim, a NEW correlationId is generated (new row instance).
+
+Example:
+  First stage  : claim 123 → correlationId = AAA-111
+  Re-stage same: claim 123 → correlationId = BBB-222   (different)
+  Old Silver row still has AAA-111 unless that Silver batch/rows are also
+  deleted or replaced by process rules.
+
+
+5.2 How to implement (summary)
+--------------------------------------------------------------------------------
+1) Warehouse (additive only — do NOT drop Staging/Silver tables):
+   ALTER TABLE Staging.claims_standardized ADD correlationId VARCHAR(36) NULL;
+   ALTER TABLE Silver.enterprise_claims   ADD correlationId VARCHAR(36) NULL;
+   ALTER TABLE Error.claims_quarantine    ADD correlationId VARCHAR(36) NULL;
+   (Adjust table names if using *_md copies.)
+
+2) Backfill existing rows once (e.g. Logic ~30k already in Staging/Silver):
+   UPDATE ... SET correlationId = LOWER(CONVERT(VARCHAR(36), NEWID()))
+   WHERE correlationId IS NULL;
+
+3) NB_02 Cell 2 — in cols_out technical list:
+   F.expr("lower(uuid())").alias("correlationId"),
+
+4) View — select s.correlationId (pass-through).
+
+5) Promote procedure — include correlationId in INSERT/SELECT to Silver and
+   quarantine; do not call NEWID() in the procedure.
+
+6) Do NOT add a Control.column_mapping_config row for correlationId.
+
+
+5.3 Advantages of Option A
+--------------------------------------------------------------------------------
+- Simple to build and operate (one uuid() line in NB_02)
+- No need for a signed-off natural / business unique key yet
+- Safe while mappings, DQ rules, and feeds are still changing
+- Fits current ops pattern: delete Staging by batch → re-stage samples
+- Clear versioning of staging attempts (each attempt = new id)
+- Lower risk of wrongly merging two different claims into one id
+
+
+5.4 Disadvantages of Option A
+--------------------------------------------------------------------------------
+- Same business claim does NOT keep the same id forever across reloads
+- Support / settlement cannot rely on one lifelong id after re-stage
+- Re-promote after reload needs clear cleanup rules (delete old Silver
+  rows for that batch/hash, or you may have two Silver rows with two ids)
+- Weaker as a long-term cross-system enterprise claim identifier
+
+
+5.5 When Option A is the right choice
+--------------------------------------------------------------------------------
+- Dev / early production hardening
+- Natural key / duplicate / reversal rules not fully signed off
+- Frequent re-stage of test or corrected batches
+- Need row tracking through Staging / Silver / quarantine NOW
+
+
+5.6 Option A team decision (current)
+--------------------------------------------------------------------------------
+DECISION: Implement Option A now.
+
+Rationale:
+  - Ship a usable row handle without blocking on business key design
+  - Protect existing Staging/Silver data (additive schema change only)
+  - Leave a clean path to Option B later (see Section 7)
+
+
+================================================================================
+6. OPTION B — DETERMINISTIC / STABLE ID (SAME CLAIM → SAME ID)
+================================================================================
+(FUTURE — DO NOT IMPLEMENT UNTIL BUSINESS KEY IS SIGNED OFF)
+
+6.1 Definition
+--------------------------------------------------------------------------------
+correlationId (or a separate stableClaimId — see migration styles) is derived
+from an approved NATURAL KEY so that:
+
+  Same logical claim → same id on every re-stage, forever.
+
+Example natural key (ILLUSTRATIVE ONLY — MUST BE APPROVED BY BUSINESS):
+  _source_feed + claimNumber + fillDate + ndc + rxNumber
+  (+ rules for reversals, resubmits, adjustments)
+
+NB_02 does NOT use random uuid(). It computes a deterministic value, e.g.:
+  - SHA-256 (or similar) of normalized natural-key parts, stored as hex/GUID
+  - or a UUID derived from that hash (same input → same output)
+
+Example:
+  First stage  : claim 123 → correlationId = AAA-111
+  Re-stage same: claim 123 → correlationId = AAA-111   (same)
+
+
+6.2 Prerequisites before building Option B
+--------------------------------------------------------------------------------
+Get written sign-off on:
+  [ ] Exact fields that uniquely identify one claim
+  [ ] Reversal / resubmit / adjustment behavior
+  [ ] Multi-line / compound claim behavior
+  [ ] What to do when key parts are NULL
+  [ ] Whether Logic / CBG / Drexi share one key formula or feed-specific rules
+  [ ] Whether Silver updates in place vs append-only when id already exists
+
+
+6.3 Advantages of Option B
+--------------------------------------------------------------------------------
+- Lifelong stable handle for support, settlement, and external systems
+- Re-stage / fix / re-promote refers to the same logical claim
+- Easier cross-system joins on one id
+- Stronger "enterprise claim identity" story for the medallion
+
+
+6.4 Disadvantages of Option B
+--------------------------------------------------------------------------------
+- Requires correct, signed-off natural key (hardest part)
+- Wrong key ⇒ collisions (two claims → one id) or fragmentation (one claim → many)
+- Higher implementation and testing cost
+- Changing the key formula later is expensive (ids already published)
+- NULL / messy source data needs explicit fallback rules
+
+
+6.5 When Option B is the right choice
+--------------------------------------------------------------------------------
+- Business unique-claim rules are approved
+- Downstream systems will store and join on this id
+- Reloads must not change the public identity of a claim
+
+
+================================================================================
+7. MOVING FROM OPTION A → OPTION B LATER (NO PROBLEM IF PLANNED)
+================================================================================
+Starting with Option A does NOT block Option B. This is a normal evolution.
+
+Recommended migration styles:
+
+
+7.1 Style 1 — ADD a new column (SAFEST — recommended)
+--------------------------------------------------------------------------------
+- Keep existing correlationId values (Option A history) as-is
+- Add new column, e.g. stableClaimId VARCHAR(64) or VARCHAR(36)
+- NB_02 begins writing deterministic stableClaimId for NEW rows
+- Optionally backfill stableClaimId for old rows where natural key is complete
+- Downstream systems gradually switch to stableClaimId
+- No need to wipe Staging/Silver; Aras/Logic historical rows stay
+
+Pros: safest; clear history; no forced rewrite of published A ids
+Cons: two id columns for a transition period
+
+
+7.2 Style 2 — New loads only use B in correlationId
+--------------------------------------------------------------------------------
+- Rows staged before cutover date keep random Option A ids
+- Rows staged after cutover get deterministic Option B ids in same column
+- Document: "ids before date X = random; after date X = stable"
+
+Pros: one column name
+Cons: mixed semantics in one column; support must know the cutover date
+
+
+7.3 Style 3 — One-time remap of all rows to B ids
+--------------------------------------------------------------------------------
+- Compute B id for every Staging/Silver row from natural key
+- UPDATE correlationId in a controlled batch job
+- Rows that cannot form a key → quarantine / manual review
+
+Pros: single column, single meaning
+Cons: highest risk; needs dry-run, backups, business validation
+
+
+7.4 Migration checklist (when ready for Option B)
+--------------------------------------------------------------------------------
+[ ] Natural key signed off (document field list + edge cases)
+[ ] Backup Staging and Silver (SELECT INTO ..._bak_YYYYMMDD)
+[ ] Choose Style 1 / 2 / 3
+[ ] Implement deterministic function in NB_02 (and unit-test collisions)
+[ ] Backfill / dual-write plan
+[ ] Update view + promote procedure
+[ ] Update ops runbooks and support "how to look up a claim"
+[ ] Communicate cutover date to the team
+[ ] Do NOT drop Option A history until consumers are migrated (Style 1)
+
+
+================================================================================
+8. IMPLEMENTATION NOTES — OPTION A (CURRENT BUILD)
+================================================================================
+Warehouse:
+  - ADD correlationId VARCHAR(36) NULL on Staging, Silver, Quarantine
+  - Backfill NULLs with NEWID() once
+  - Never DROP TABLE to "add" this column (protects existing Logic ~30k rows)
+
+NB_02:
+  - Mint: F.expr("lower(uuid())").alias("correlationId")
+  - Place in technical cols_out list (with _batch_id, etc.)
+  - Not mapped from Bronze source columns
+
+View:
+  - Pass-through s.correlationId only
+
+Promote:
+  - Copy correlationId Staging → Silver / Quarantine
+  - Never regenerate
+
+Re-stage policy under Option A:
+  - Delete Staging (and optionally Silver) rows for THAT batch/feed only
+  - Re-run NB_02 → new correlationIds expected
+  - Never truncate whole Staging/Silver
+
+
+================================================================================
+9. FUTURE IMPLEMENTATION NOTES — OPTION B (DRAFT — FILL WHEN READY)
+================================================================================
+Proposed natural key fields (TO BE FILLED BY BUSINESS):
+  Feed-specific?     : Yes / No
+  Field 1            : __________________
+  Field 2            : __________________
+  Field 3            : __________________
+  Field 4            : __________________
+  Field 5            : __________________
+  Reversal rule      : __________________
+  NULL key fallback  : __________________
+
+Proposed column strategy:
+  [ ] Style 1 — add stableClaimId (recommended)
+  [ ] Style 2 — cutover date on correlationId
+  [ ] Style 3 — one-time remap
+
+Deterministic algorithm (draft):
+  - Normalize: trim, upper/lower rules, zero-pad rules for NDC/BIN if in key
+  - Concatenate with a rare separator (e.g. Unit Separator \u001f)
+  - Hash: SHA-256 → store first 32 hex chars OR map into UUID format
+  - Document the exact formula in source control; do not change silently
+
+Collision test plan:
+  [ ] Count distinct natural keys vs row counts per feed
+  [ ] Sample duplicates and review with business
+  [ ] Quarantine path for incomplete keys
+
+
+================================================================================
+10. TEAM TALKING POINTS (SHORT)
+--------------------------------------------------------------------------------
+1) correlationId is a platform technical row id, not a client spec field.
+2) We implement Option A now: random GUID at NB_02, copy to Silver.
+3) Same claim re-staged under A gets a new id — expected.
+4) Option B (stable lifelong id) comes later after unique-claim rules are signed.
+5) A → B later is planned (prefer add stableClaimId); it does not require
+   wiping existing Staging/Silver data.
+6) Keep _claim_row_hash for content identity; correlationId for row handle.
+
+
+11. DECISION RECORD
+--------------------------------------------------------------------------------
+Decision date        : ____________________
+Chosen for now       : OPTION A
+Future target        : OPTION B (after natural key sign-off)
+Migration preference : Style 1 — add stableClaimId (recommended)
+Approvers / notes    :
+
+
+  Name                 Role                  Sign-off
+  -------------------  --------------------  ----------
+  ____________________ ____________________  __________
+  ____________________ ____________________  __________
+  ____________________ ____________________  __________
+
+
+12. DOCUMENT CONTROL
+--------------------------------------------------------------------------------
+File name  : Enterprise_Claims_CorrelationId_OptionA_OptionB.txt
+Audience   : Data engineering + business stakeholders
+Related    : OneClaim Staging/Silver, NB_02 Bronze→Staging,
+             Staging.vw_claims_enriched, Silver.usp_Promote_To_Silver
+
+================================================================================
+END OF DOCUMENT
+================================================================================
