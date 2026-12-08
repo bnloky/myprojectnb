@@ -16,3 +16,8 @@ FROM INFORMATION_SCHEMA.COLUMNS
 WHERE TABLE_SCHEMA = 'dbo'
   AND TABLE_NAME = 'claims_standardized'
 ORDER BY ORDINAL_POSITION;
+
+
+
+ALTER TABLE dbo.claims_standardized
+DROP COLUMN [dispendingchalnnlel];
