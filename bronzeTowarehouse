@@ -1,0 +1,11 @@
+print("=== client_config ===")
+spark.table("Control.client_config").show(50, truncate=False)
+
+print("=== mapping client codes (current+active) ===")
+spark.sql("""
+SELECT client_code, COUNT(*) AS n
+FROM Control.column_mapping_config
+WHERE is_current = true AND is_active = true
+GROUP BY client_code
+ORDER BY client_code
+""").show(truncate=False)
