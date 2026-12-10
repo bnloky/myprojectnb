@@ -1,0 +1,160 @@
+
+
+### 8. `LK_DatasetConfig` — Lookup
+
+First row only On. Timeout `00:02:00`. Retry 2.
+
+```sql
+SELECT dataset_name, bronze_table, staging_table, silver_procedure,
+       column_delimiter, has_header, expected_extension
+FROM control.dataset_config
+WHERE dataset_name = '@{replace(variables('v_dataset_name'), '''', '')}'
+  AND is_active = 1
+```
+
+### 9. `IF_ConfigFound` — If condition
+
+Depends on Success of `LK_DatasetConfig`.
+
+```text
+@not(empty(activity('LK_DatasetConfig').output.firstRow))
+```
+
+- **True**: activities 10–18
+- **False**: config-miss failure block (below)
+
+---
+
+## Inside `IF_ConfigFound` = True
+
+### 10. `Wait_File_Visible` — Wait
+
+| Field | Value |
+|---|---|
+| Wait | `20` seconds |
+| Depends on | start of this branch |
+
+Covers the short gap before the lakehouse shortcut can read a file that just raised BlobCreated.
+
+### 11. `NB_Bronze_Load` — Notebook
+
+Depends on Success of `Wait_File_Visible`.
+
+| Field | Value |
+|---|---|
+| Notebook | `nb_bronze_load` |
+| Retry | 1 |
+| Retry interval | 60 sec |
+| Timeout | `01:00:00` |
+
+Base parameters (all String):
+
+| Name | Value |
+|---|---|
+| `client_name` | `@variables('v_client_name')` |
+| `dataset_name` | `@variables('v_dataset_name')` |
+| `relative_path` | `@variables('v_relative_path')` |
+| `file_name` | `@variables('v_file_name')` |
+| `file_url` | `@pipeline().parameters.p_file_url` |
+| `event_time` | `@pipeline().parameters.p_event_time` |
+| `pipeline_run_id` | `@pipeline().RunId` |
+| `bronze_table` | `@activity('LK_DatasetConfig').output.firstRow.bronze_table` |
+| `column_delimiter` | `@activity('LK_DatasetConfig').output.firstRow.column_delimiter` |
+| `has_header` | `@string(activity('LK_DatasetConfig').output.firstRow.has_header)` |
+| `expected_extension` | `@activity('LK_DatasetConfig').output.firstRow.expected_extension` |
+
+Notebook must read:
+
+```python
+path = f"/lakehouse/default/Files/landing_zone/{client_name}/{relative_path}"
+```
+
+and exit with row count via `notebookutils.notebook.exit(str(out.count()))`.
+
+### 12. `SP_Log_Bronze` — Stored procedure
+
+Depends on Success of `NB_Bronze_Load`. Same procedure and identity parameters as `SP_Log_Received`, except:
+
+| Parameter | Value |
+|---|---|
+| `@status` | `BRONZE_LOADED` |
+| `@stage` | `Bronze` |
+| `@row_count` | `@string(activity('NB_Bronze_Load').output.result.exitValue)` |
+
+Retry 2. Timeout `00:05:00`.
+
+### 13. `SP_Clear_Staging` — Stored procedure
+
+Depends on Success of `SP_Log_Bronze`.
+
+| Field | Value |
+|---|---|
+| Procedure | `control.usp_clear_staging` |
+| Retry | 1 |
+| Retry interval | 30 sec |
+| Timeout | `00:10:00` |
+
+| Parameter | Value |
+|---|---|
+| `@dataset_name` | `@variables('v_dataset_name')` |
+| `@client_name` | `@variables('v_client_name')` |
+| `@pipeline_run_id` | `@pipeline().RunId` |
+
+### 14. `NB_Bronze_to_Staging` — Notebook
+
+Depends on Success of `SP_Clear_Staging`.
+
+| Field | Value |
+|---|---|
+| Notebook | `nb_bronze_to_staging` |
+| Retry | **0** |
+| Timeout | `01:00:00` |
+
+| Base parameter | Value |
+|---|---|
+| `client_name` | `@variables('v_client_name')` |
+| `dataset_name` | `@variables('v_dataset_name')` |
+| `pipeline_run_id` | `@pipeline().RunId` |
+| `bronze_table` | `@activity('LK_DatasetConfig').output.firstRow.bronze_table` |
+| `staging_table` | `@activity('LK_DatasetConfig').output.firstRow.staging_table` |
+| `warehouse_name` | `@pipeline().parameters.p_warehouse_name` |
+
+Exit with staged row count. On failure, **Rerun whole pipeline**, not from this activity.
+
+### 15. `SP_Log_Staged` — Stored procedure
+
+Depends on Success of `NB_Bronze_to_Staging`. Same as received log, except:
+
+| Parameter | Value |
+|---|---|
+| `@status` | `STAGED` |
+| `@stage` | `Staging` |
+| `@row_count` | `@string(activity('NB_Bronze_to_Staging').output.result.exitValue)` |
+
+### 16. `SP_Silver_Load` — Stored procedure
+
+Depends on Success of `SP_Log_Staged`.
+
+| Field | Value |
+|---|---|
+| Procedure | `control.usp_run_silver_load` |
+| Retry | 1 |
+| Retry interval | 30 sec |
+| Timeout | `00:30:00` |
+
+| Parameter | Value |
+|---|---|
+| `@dataset_name` | `@variables('v_dataset_name')` |
+| `@client_name` | `@variables('v_client_name')` |
+| `@pipeline_run_id` | `@pipeline().RunId` |
+
+### 17. `SP_Log_Success` — Stored procedure
+
+Depends on Success of `SP_Silver_Load`. Same identity parameters, except:
+
+| Parameter | Value |
+|---|---|
+| `@status` | `SUCCESS` |
+| `@stage` | `Silver` |
+| `@row_count` | `@string(activity('NB_Bronze_to_Staging').output.result.exitValue)` |
+| `@error_message` | `` |
