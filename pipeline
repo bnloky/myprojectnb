@@ -1,4 +1,115 @@
+### 1. `SV_RelativePath` — Set variable
 
+| Field | Value |
+|---|---|
+| Variable | `v_relative_path` |
+| Value | `@last(split(pipeline().parameters.p_event_subject, '/blobs/'))` |
+| Depends on | none |
+| Retry | 0 |
+| Timeout | `00:00:30` |
+
+Example: `customers/2026/12/10/customers_20261210.csv`
+
+### 2. `SV_ClientName` — Set variable
+
+Depends on Success of `SV_RelativePath`.
+
+| Field | Value |
+|---|---|
+| Variable | `v_client_name` |
+| Value | `@first(split(last(split(pipeline().parameters.p_event_subject, '/containers/')), '/blobs/'))` |
+| Retry | 0 |
+| Timeout | `00:00:30` |
+
+Example: `contoso`
+
+### 3. `SV_DatasetName` — Set variable
+
+Depends on Success of `SV_RelativePath`.
+
+| Field | Value |
+|---|---|
+| Variable | `v_dataset_name` |
+| Value | `@split(variables('v_relative_path'), '/')[0]` |
+| Retry | 0 |
+| Timeout | `00:00:30` |
+
+### 4. `SV_FileName` — Set variable
+
+Depends on Success of `SV_RelativePath`.
+
+| Field | Value |
+|---|---|
+| Variable | `v_file_name` |
+| Value | `@last(split(variables('v_relative_path'), '/'))` |
+| Retry | 0 |
+| Timeout | `00:00:30` |
+
+### 5. `SP_Log_Received` — Stored procedure
+
+Depends on Success of `SV_ClientName`, `SV_DatasetName`, and `SV_FileName`.
+
+| Field | Value |
+|---|---|
+| Procedure | `audit.usp_file_log_set` |
+| Retry | 2 |
+| Retry interval | 30 sec |
+| Timeout | `00:05:00` |
+
+| Procedure parameter | Value |
+|---|---|
+| `@pipeline_run_id` | `@pipeline().RunId` |
+| `@pipeline_name` | `@pipeline().Pipeline` |
+| `@event_id` | `@pipeline().parameters.p_event_id` |
+| `@event_time` | `@pipeline().parameters.p_event_time` |
+| `@event_api` | `@pipeline().parameters.p_event_api` |
+| `@etag` | `@pipeline().parameters.p_etag` |
+| `@content_length` | `@pipeline().parameters.p_content_length` |
+| `@client_name` | `@variables('v_client_name')` |
+| `@dataset_name` | `@variables('v_dataset_name')` |
+| `@file_name` | `@variables('v_file_name')` |
+| `@file_path` | `@concat(variables('v_client_name'), '/', variables('v_relative_path'))` |
+| `@file_url` | `@pipeline().parameters.p_file_url` |
+| `@status` | `RECEIVED` |
+| `@stage` | `Landing` |
+| `@row_count` | `` (empty) |
+| `@error_message` | `` (empty) |
+
+### 6. `LK_AlreadyProcessed` — Lookup
+
+Depends on Success of `SP_Log_Received`.
+
+| Field | Value |
+|---|---|
+| Warehouse | your warehouse |
+| First row only | **On** |
+| Query timeout | `00:02:00` |
+| Retry | 2 |
+| Retry interval | 30 sec |
+
+```sql
+SELECT TOP (1) pipeline_run_id, status
+FROM audit.file_ingestion_log
+WHERE event_id = '@{pipeline().parameters.p_event_id}'
+  AND status = 'SUCCESS'
+```
+
+Same Event Grid delivery → skip. New upload of a corrected file → new `event_id` → loads again.
+
+### 7. `IF_NotDuplicate` — If condition
+
+Depends on Success of `LK_AlreadyProcessed`.
+
+```text
+@empty(activity('LK_AlreadyProcessed').output.firstRow)
+```
+
+- **True**: activities 8–18 (happy path + load failures)
+- **False**: activity 19 (`SP_Log_Skipped`)
+
+---
+
+## Inside `IF_NotDuplicate` = True
 
 ### 8. `LK_DatasetConfig` — Lookup
 
@@ -26,288 +137,3 @@ Depends on Success of `LK_DatasetConfig`.
 ---
 
 ## Inside `IF_ConfigFound` = True
-
-### 10. `Wait_File_Visible` — Wait
-
-| Field | Value |
-|---|---|
-| Wait | `20` seconds |
-| Depends on | start of this branch |
-
-Covers the short gap before the lakehouse shortcut can read a file that just raised BlobCreated.
-
-### 11. `NB_Bronze_Load` — Notebook
-
-Depends on Success of `Wait_File_Visible`.
-
-| Field | Value |
-|---|---|
-| Notebook | `nb_bronze_load` |
-| Retry | 1 |
-| Retry interval | 60 sec |
-| Timeout | `01:00:00` |
-
-Base parameters (all String):
-
-| Name | Value |
-|---|---|
-| `client_name` | `@variables('v_client_name')` |
-| `dataset_name` | `@variables('v_dataset_name')` |
-| `relative_path` | `@variables('v_relative_path')` |
-| `file_name` | `@variables('v_file_name')` |
-| `file_url` | `@pipeline().parameters.p_file_url` |
-| `event_time` | `@pipeline().parameters.p_event_time` |
-| `pipeline_run_id` | `@pipeline().RunId` |
-| `bronze_table` | `@activity('LK_DatasetConfig').output.firstRow.bronze_table` |
-| `column_delimiter` | `@activity('LK_DatasetConfig').output.firstRow.column_delimiter` |
-| `has_header` | `@string(activity('LK_DatasetConfig').output.firstRow.has_header)` |
-| `expected_extension` | `@activity('LK_DatasetConfig').output.firstRow.expected_extension` |
-
-Notebook must read:
-
-```python
-path = f"/lakehouse/default/Files/landing_zone/{client_name}/{relative_path}"
-```
-
-and exit with row count via `notebookutils.notebook.exit(str(out.count()))`.
-
-### 12. `SP_Log_Bronze` — Stored procedure
-
-Depends on Success of `NB_Bronze_Load`. Same procedure and identity parameters as `SP_Log_Received`, except:
-
-| Parameter | Value |
-|---|---|
-| `@status` | `BRONZE_LOADED` |
-| `@stage` | `Bronze` |
-| `@row_count` | `@string(activity('NB_Bronze_Load').output.result.exitValue)` |
-
-Retry 2. Timeout `00:05:00`.
-
-### 13. `SP_Clear_Staging` — Stored procedure
-
-Depends on Success of `SP_Log_Bronze`.
-
-| Field | Value |
-|---|---|
-| Procedure | `control.usp_clear_staging` |
-| Retry | 1 |
-| Retry interval | 30 sec |
-| Timeout | `00:10:00` |
-
-| Parameter | Value |
-|---|---|
-| `@dataset_name` | `@variables('v_dataset_name')` |
-| `@client_name` | `@variables('v_client_name')` |
-| `@pipeline_run_id` | `@pipeline().RunId` |
-
-### 14. `NB_Bronze_to_Staging` — Notebook
-
-Depends on Success of `SP_Clear_Staging`.
-
-| Field | Value |
-|---|---|
-| Notebook | `nb_bronze_to_staging` |
-| Retry | **0** |
-| Timeout | `01:00:00` |
-
-| Base parameter | Value |
-|---|---|
-| `client_name` | `@variables('v_client_name')` |
-| `dataset_name` | `@variables('v_dataset_name')` |
-| `pipeline_run_id` | `@pipeline().RunId` |
-| `bronze_table` | `@activity('LK_DatasetConfig').output.firstRow.bronze_table` |
-| `staging_table` | `@activity('LK_DatasetConfig').output.firstRow.staging_table` |
-| `warehouse_name` | `@pipeline().parameters.p_warehouse_name` |
-
-Exit with staged row count. On failure, **Rerun whole pipeline**, not from this activity.
-
-### 15. `SP_Log_Staged` — Stored procedure
-
-Depends on Success of `NB_Bronze_to_Staging`. Same as received log, except:
-
-| Parameter | Value |
-|---|---|
-| `@status` | `STAGED` |
-| `@stage` | `Staging` |
-| `@row_count` | `@string(activity('NB_Bronze_to_Staging').output.result.exitValue)` |
-
-### 16. `SP_Silver_Load` — Stored procedure
-
-Depends on Success of `SP_Log_Staged`.
-
-| Field | Value |
-|---|---|
-| Procedure | `control.usp_run_silver_load` |
-| Retry | 1 |
-| Retry interval | 30 sec |
-| Timeout | `00:30:00` |
-
-| Parameter | Value |
-|---|---|
-| `@dataset_name` | `@variables('v_dataset_name')` |
-| `@client_name` | `@variables('v_client_name')` |
-| `@pipeline_run_id` | `@pipeline().RunId` |
-
-### 17. `SP_Log_Success` — Stored procedure
-
-Depends on Success of `SP_Silver_Load`. Same identity parameters, except:
-
-| Parameter | Value |
-|---|---|
-| `@status` | `SUCCESS` |
-| `@stage` | `Silver` |
-| `@row_count` | `@string(activity('NB_Bronze_to_Staging').output.result.exitValue)` |
-| `@error_message` | `` |
-
-### 18. `EM_Success` — Office 365 Outlook (Send email)
-
-Depends on Success of `SP_Log_Success`.
-
-| Field | Value |
-|---|---|
-| Connection | shared mailbox that owns outbound mail |
-| To | `@pipeline().parameters.p_success_mail_to` |
-| Subject | `@concat('[SUCCESS] ', variables('v_client_name'), ' | ', variables('v_dataset_name'), ' | ', variables('v_file_name'))` |
-| Body is HTML | On |
-| Importance | Normal |
-| Retry | 2 |
-| Retry interval | 30 sec |
-| Timeout | `00:05:00` |
-
-Body:
-
-```text
-@concat(
-'<p>File ingested successfully.</p>',
-'<p>Client: ', variables('v_client_name'), '<br>',
-'Dataset: ', variables('v_dataset_name'), '<br>',
-'File: ', variables('v_file_name'), '<br>',
-'Path: ', variables('v_client_name'), '/', variables('v_relative_path'), '<br>',
-'File URL: ', pipeline().parameters.p_file_url, '<br>',
-'Event time: ', pipeline().parameters.p_event_time, '<br>',
-'Event id: ', pipeline().parameters.p_event_id, '<br>',
-'Pipeline: ', pipeline().Pipeline, '<br>',
-'Run id: ', pipeline().RunId, '<br>',
-'Bronze rows: ', string(activity('NB_Bronze_Load').output.result.exitValue), '<br>',
-'Staging rows: ', string(activity('NB_Bronze_to_Staging').output.result.exitValue),
-'</p>')
-```
-
-If only this mail fails, the log already says `SUCCESS`. A later delivery of the same `event_id` is skipped.
-
----
-
-## Load failure path (same True branch)
-Four Set variable activities. Each sets `v_error_message`. Retry 0. Timeout `00:00:30`.
-
-| Activity | Depends on Failure of | Value |
-|---|---|---|
-| `SV_Err_Bronze` | `NB_Bronze_Load` | `@concat('Bronze load | ', activity('NB_Bronze_Load').error.message)` |
-| `SV_Err_Staging` | `NB_Bronze_to_Staging` | `@concat('Bronze to staging | ', activity('NB_Bronze_to_Staging').error.message)` |
-| `SV_Err_Silver` | `SP_Silver_Load` | `@concat('Staging to silver | ', activity('SP_Silver_Load').error.message)` |
-| `SV_Err_Log` | `SP_Log_Success` | `File reached silver, then the success log update failed.` |
-
-### `SP_Log_Failed`
-
-Depends on Success of any of those four error Set variables.
-
-Same identity parameters as `SP_Log_Received`, except:
-
-| Parameter | Value |
-|---|---|
-| `@status` | `FAILED` |
-| `@stage` | `@variables('v_error_message')` |
-| `@row_count` | `` |
-| `@error_message` | `@variables('v_error_message')` |
-
-Retry 2. Timeout `00:05:00`.
-
-### `EM_Failure`
-
-Depends on **Completed** of `SP_Log_Failed` (mail still sends if log update fails).
-
-| Field | Value |
-|---|---|
-| To | `@pipeline().parameters.p_failure_alert_to` |
-| Subject | `@concat('[FAILED] ', variables('v_client_name'), ' | ', variables('v_dataset_name'), ' | ', variables('v_file_name'))` |
-| Importance | High |
-| Body is HTML | On |
-| Retry | 2 |
-
-Body:
-
-```text
-@concat(
-'<p>Ingestion failed.</p>',
-'<p>Error: ', variables('v_error_message'), '<br>',
-'Client: ', variables('v_client_name'), '<br>',
-'Dataset: ', variables('v_dataset_name'), '<br>',
-'File: ', variables('v_file_name'), '<br>',
-'Path: ', variables('v_client_name'), '/', variables('v_relative_path'), '<br>',
-'File URL: ', pipeline().parameters.p_file_url, '<br>',
-'Event time: ', pipeline().parameters.p_event_time, '<br>',
-'Event id: ', pipeline().parameters.p_event_id, '<br>',
-'Pipeline: ', pipeline().Pipeline, '<br>',
-'Run id: ', pipeline().RunId,
-'</p>')
-```
-
-### `Fail_Run`
-
-Depends on **Completed** of `EM_Failure`.
-
-| Field | Value |
-|---|---|
-| Fail message | `@variables('v_error_message')` |
-| Error code | `IngestionFailed` |
-
----
-
-## Inside `IF_ConfigFound` = False
-
-1. `SV_Err_Config` → `v_error_message` = `@concat('Dataset config | No active row for ', variables('v_dataset_name'))`
-2. `SP_Log_Failed_Config` → `audit.usp_file_log_set` with `@status=FAILED`, `@stage=Config`, `@error_message=@variables('v_error_message')`, same file identity / `@file_path` concat as above
-3. `EM_Failure_Config` → same as `EM_Failure`, depends on Completed of the log activity
-4. `Fail_Run_Config` → message `@variables('v_error_message')`, error code `DatasetNotConfigured`, depends on Completed of the mail
-
----
-
-## Inside `IF_NotDuplicate` = False
-
-### 19. `SP_Log_Skipped`
-
-`audit.usp_file_log_set` with `@status=SKIPPED_DUPLICATE`, `@stage=Landing`, empty `@error_message`, same identity / `@file_path` concat. Retry 2. No mail. No Fail activity. Run ends green.
-
----
-
-## Early failures (top canvas, outside both Ifs)
-
-### `EM_Failure_Early`
-
-Depends on Failure of `SV_RelativePath`, Failure of `SP_Log_Received`, and Failure of `LK_AlreadyProcessed`.
-
-| Field | Value |
-|---|---|
-| To | `@pipeline().parameters.p_failure_alert_to` |
-| Importance | High |
-| Subject | `@concat('[FAILED] Ingestion stopped before load. Run ', pipeline().RunId)` |
-| Retry | 2 |
-
-Body:
-
-```text
-@concat(
-'<p>The pipeline failed before bronze load.</p>',
-'<p>Run id: ', pipeline().RunId, '<br>',
-'Pipeline: ', pipeline().Pipeline, '<br>',
-'Subject: ', pipeline().parameters.p_event_subject, '<br>',
-'File URL: ', pipeline().parameters.p_file_url, '<br>',
-'Event id: ', pipeline().parameters.p_event_id,
-'</p>')
-```
-
-### `Fail_Run_Early`
-
-Depends on Completed of `EM_Failure_Early`. Message: `Ingestion failed before bronze load.` Error code: `StartupFailed`.
-
----
