@@ -158,3 +158,156 @@ Depends on Success of `SP_Silver_Load`. Same identity parameters, except:
 | `@stage` | `Silver` |
 | `@row_count` | `@string(activity('NB_Bronze_to_Staging').output.result.exitValue)` |
 | `@error_message` | `` |
+
+### 18. `EM_Success` — Office 365 Outlook (Send email)
+
+Depends on Success of `SP_Log_Success`.
+
+| Field | Value |
+|---|---|
+| Connection | shared mailbox that owns outbound mail |
+| To | `@pipeline().parameters.p_success_mail_to` |
+| Subject | `@concat('[SUCCESS] ', variables('v_client_name'), ' | ', variables('v_dataset_name'), ' | ', variables('v_file_name'))` |
+| Body is HTML | On |
+| Importance | Normal |
+| Retry | 2 |
+| Retry interval | 30 sec |
+| Timeout | `00:05:00` |
+
+Body:
+
+```text
+@concat(
+'<p>File ingested successfully.</p>',
+'<p>Client: ', variables('v_client_name'), '<br>',
+'Dataset: ', variables('v_dataset_name'), '<br>',
+'File: ', variables('v_file_name'), '<br>',
+'Path: ', variables('v_client_name'), '/', variables('v_relative_path'), '<br>',
+'File URL: ', pipeline().parameters.p_file_url, '<br>',
+'Event time: ', pipeline().parameters.p_event_time, '<br>',
+'Event id: ', pipeline().parameters.p_event_id, '<br>',
+'Pipeline: ', pipeline().Pipeline, '<br>',
+'Run id: ', pipeline().RunId, '<br>',
+'Bronze rows: ', string(activity('NB_Bronze_Load').output.result.exitValue), '<br>',
+'Staging rows: ', string(activity('NB_Bronze_to_Staging').output.result.exitValue),
+'</p>')
+```
+
+If only this mail fails, the log already says `SUCCESS`. A later delivery of the same `event_id` is skipped.
+
+---
+
+## Load failure path (same True branch)
+Four Set variable activities. Each sets `v_error_message`. Retry 0. Timeout `00:00:30`.
+
+| Activity | Depends on Failure of | Value |
+|---|---|---|
+| `SV_Err_Bronze` | `NB_Bronze_Load` | `@concat('Bronze load | ', activity('NB_Bronze_Load').error.message)` |
+| `SV_Err_Staging` | `NB_Bronze_to_Staging` | `@concat('Bronze to staging | ', activity('NB_Bronze_to_Staging').error.message)` |
+| `SV_Err_Silver` | `SP_Silver_Load` | `@concat('Staging to silver | ', activity('SP_Silver_Load').error.message)` |
+| `SV_Err_Log` | `SP_Log_Success` | `File reached silver, then the success log update failed.` |
+
+### `SP_Log_Failed`
+
+Depends on Success of any of those four error Set variables.
+
+Same identity parameters as `SP_Log_Received`, except:
+
+| Parameter | Value |
+|---|---|
+| `@status` | `FAILED` |
+| `@stage` | `@variables('v_error_message')` |
+| `@row_count` | `` |
+| `@error_message` | `@variables('v_error_message')` |
+
+Retry 2. Timeout `00:05:00`.
+
+### `EM_Failure`
+
+Depends on **Completed** of `SP_Log_Failed` (mail still sends if log update fails).
+
+| Field | Value |
+|---|---|
+| To | `@pipeline().parameters.p_failure_alert_to` |
+| Subject | `@concat('[FAILED] ', variables('v_client_name'), ' | ', variables('v_dataset_name'), ' | ', variables('v_file_name'))` |
+| Importance | High |
+| Body is HTML | On |
+| Retry | 2 |
+
+Body:
+
+```text
+@concat(
+'<p>Ingestion failed.</p>',
+'<p>Error: ', variables('v_error_message'), '<br>',
+'Client: ', variables('v_client_name'), '<br>',
+'Dataset: ', variables('v_dataset_name'), '<br>',
+'File: ', variables('v_file_name'), '<br>',
+'Path: ', variables('v_client_name'), '/', variables('v_relative_path'), '<br>',
+'File URL: ', pipeline().parameters.p_file_url, '<br>',
+'Event time: ', pipeline().parameters.p_event_time, '<br>',
+'Event id: ', pipeline().parameters.p_event_id, '<br>',
+'Pipeline: ', pipeline().Pipeline, '<br>',
+'Run id: ', pipeline().RunId,
+'</p>')
+```
+
+### `Fail_Run`
+
+Depends on **Completed** of `EM_Failure`.
+
+| Field | Value |
+|---|---|
+| Fail message | `@variables('v_error_message')` |
+| Error code | `IngestionFailed` |
+
+---
+
+## Inside `IF_ConfigFound` = False
+
+1. `SV_Err_Config` → `v_error_message` = `@concat('Dataset config | No active row for ', variables('v_dataset_name'))`
+2. `SP_Log_Failed_Config` → `audit.usp_file_log_set` with `@status=FAILED`, `@stage=Config`, `@error_message=@variables('v_error_message')`, same file identity / `@file_path` concat as above
+3. `EM_Failure_Config` → same as `EM_Failure`, depends on Completed of the log activity
+4. `Fail_Run_Config` → message `@variables('v_error_message')`, error code `DatasetNotConfigured`, depends on Completed of the mail
+
+---
+
+## Inside `IF_NotDuplicate` = False
+
+### 19. `SP_Log_Skipped`
+
+`audit.usp_file_log_set` with `@status=SKIPPED_DUPLICATE`, `@stage=Landing`, empty `@error_message`, same identity / `@file_path` concat. Retry 2. No mail. No Fail activity. Run ends green.
+
+---
+
+## Early failures (top canvas, outside both Ifs)
+
+### `EM_Failure_Early`
+
+Depends on Failure of `SV_RelativePath`, Failure of `SP_Log_Received`, and Failure of `LK_AlreadyProcessed`.
+
+| Field | Value |
+|---|---|
+| To | `@pipeline().parameters.p_failure_alert_to` |
+| Importance | High |
+| Subject | `@concat('[FAILED] Ingestion stopped before load. Run ', pipeline().RunId)` |
+| Retry | 2 |
+
+Body:
+
+```text
+@concat(
+'<p>The pipeline failed before bronze load.</p>',
+'<p>Run id: ', pipeline().RunId, '<br>',
+'Pipeline: ', pipeline().Pipeline, '<br>',
+'Subject: ', pipeline().parameters.p_event_subject, '<br>',
+'File URL: ', pipeline().parameters.p_file_url, '<br>',
+'Event id: ', pipeline().parameters.p_event_id,
+'</p>')
+```
+
+### `Fail_Run_Early`
+
+Depends on Completed of `EM_Failure_Early`. Message: `Ingestion failed before bronze load.` Error code: `StartupFailed`.
+
+---
