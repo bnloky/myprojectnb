@@ -1,0 +1,629 @@
+Manideep, I reviewed your pipeline screenshot. **Your success flow is correctly structured, but the failure-handling connections need to be corrected.**
+
+You have connected the failure outputs of Bronze, Staging and Silver activities to a single notebook called `13_NB_Log_Staging_Failure`. This is the main issue with your current design.
+
+When multiple activities are connected to a single downstream activity, Fabric generally evaluates the dependencies together (AND), not as an OR condition. For example, if Bronze fails, Staging and Silver will not execute. Consequently, the common failure notebook may not execute as expected.
+
+## **1. Review of your current pipeline**
+
+Green connections: correct success sequence.
+
+Red connections: incorrect shared failure dependency.
+
+| Existing configuration                   | Review           |
+| ---------------------------------------- | ---------------- |
+| Wait → Bronze                            | Correct          |
+| Bronze → Staging                         | Correct          |
+| Staging → Silver                         | Correct          |
+| Silver → Finalize Batch                  | Correct          |
+| Finalize Batch → Success Email           | Correct          |
+| Three failures → Single failure notebook | Needs correction |
+| Unconnected `Fail1` activity             | Needs connection |
+| Failure email activity                   | Missing          |
+| Finalize Batch failure handling          | Missing          |
+
+## **2. Correct pipeline design — recommended approach**
+
+For your current implementation, create independent failure branches for Bronze, Staging, Silver and Finalize Batch.
+
+You only need **one physical error-logging notebook**, `NB_Control_Log_Update`, but you will reference that notebook through four different pipeline activities.
+
+On Success
+
+On Failure
+
+On Completion
+
+This design ensures that whichever processing activity fails, its corresponding failure branch executes independently.
+
+## **3. Understand the four dependency types**
+
+Before building the branches, understand what each connector means.
+
+**On Success**
+
+Execute the next activity only when the previous activity succeeds.
+
+**On Failure**
+
+Execute the next activity only when the previous activity fails.
+
+**On Completion**
+
+Execute the next activity when the previous activity succeeds or fails.
+
+**On Skip**
+
+Execute the next activity when the previous activity is skipped.
+
+For our failure-handling framework, remember this connection pattern:
+
+We use On Completion after the error logging notebook because even if logging fails, we still want the support email to be sent.
+
+Similarly, even if sending the email fails, the Fail activity must execute.
+
+## **4. Step 1 — Correct your existing pipeline**
+
+You do not need to delete your entire pipeline or start again.
+
+Make these changes:
+
+1. Select the red connection between `09_NB_Bronze_Load` and `13_NB_Log_Staging_Failure` and delete that connection.
+2. Delete the red connection between `11_SP_Silver_Load` and `13_NB_Log_Staging_Failure`.
+3. Retain the red connection from `10_NB_Bronze_to_Staging` to `13_NB_Log_Staging_Failure`.
+4. Retain all existing green success connections.
+5. Keep your existing `Fail1` activity. We can rename and reuse it for the Staging failure branch.
+
+After making these changes, your existing Staging failure notebook will have only one incoming red connection.
+
+## **5. Step 2 — Build the Bronze failure branch**
+
+### **Activity 1:&#x20;**`NB_Log_Bronze_Failure`
+
+Add a new Notebook activity below your Bronze notebook.
+
+Select `09_NB_Bronze_Load`, drag its red X connector and drop it onto the new failure notebook.
+
+### **General tab configuration**
+
+| Property      | Value                         |
+| ------------- | ----------------------------- |
+| Name          | `NB_Log_Bronze_Failure`       |
+| Activity type | Notebook                      |
+| Timeout       | `00:15:00`                    |
+| Retry         | `0` initially                 |
+| Dependency    | `09_NB_Bronze_Load` — Failure |
+
+### **Settings tab configuration**
+
+| Property  | Value                            |
+| --------- | -------------------------------- |
+| Workspace | Your Enterprise Claims workspace |
+| Notebook  | `NB_Control_Log_Update`          |
+| Lakehouse | `LH_EnterPrize_Claims_2`         |
+
+### **Base parameters**
+
+| Parameter           | Value                          |
+| ------------------- | ------------------------------ |
+| `batch_id`          | `@variables('v_batch_id')`     |
+| `pipeline_run_id`   | `@pipeline().RunId`            |
+| `client_name`       | `@variables('v_client_name')`  |
+| `dataset_name`      | `@variables('v_dataset_name')` |
+| `file_name`         | `@variables('v_file_name')`    |
+| `processing_stage`  | `Bronze`                       |
+| `processing_status` | `FAILED`                       |
+| `error_message`     | Dynamic content below          |
+
+For `error_message`, enter:
+
+```
+@activity('09_NB_Bronze_Load').error.message
+```
+
+This notebook should update your existing batch-control, file-processing and error-log tables.
+
+### **Activity 2:&#x20;**`EM_Bronze_Failure`
+
+Add an **Office 365 Email** activity.
+
+Connect the logging notebook to this email activity using **On Completion**, not On Success.
+
+If the completion connector is not immediately visible, select the dependency connection and change its condition to Completed, or use the available completion connector on the activity.
+
+### **Email configuration**
+
+| Property   | Value                                       |
+| ---------- | ------------------------------------------- |
+| Name       | `EM_Bronze_Failure`                         |
+| Connection | Authorized Office 365 connection            |
+| To         | `@pipeline().parameters.p_failure_alert_to` |
+| Importance | High                                        |
+| Retry      | 1                                           |
+| Dependency | NB_Log_Bronze_Failure — Completed           |
+
+**Subject — Add dynamic content**
+
+```
+@concat(
+    '[FAILED] Enterprise Claims | Bronze | ',
+    variables('v_client_name')
+)
+```
+
+**Body — Add dynamic content**
+
+```
+@concat(
+    'Enterprise Claims processing failed.',
+    '<br><br>Stage: Bronze',
+    '<br>Client: ', variables('v_client_name'),
+    '<br>File: ', variables('v_file_name'),
+    '<br>Batch ID: ', variables('v_batch_id'),
+    '<br>Pipeline Run ID: ', pipeline().RunId,
+    '<br>Failed Activity: 09_NB_Bronze_Load',
+    '<br>Status: FAILED',
+    '<br>Review Fabric Monitoring for error details.'
+)
+```
+
+I recommend keeping the detailed error message in your restricted control tables rather than sending potentially sensitive claims information through email.
+
+### **Activity 3:&#x20;**`Fail_Bronze`
+
+Navigate to **Activities → Fail**.
+
+Connect `EM_Bronze_Failure` to the Fail activity using **On Completion**.
+
+| Property   | Value                         |
+| ---------- | ----------------------------- |
+| Name       | `Fail_Bronze`                 |
+| Error code | `BRONZE_LOAD_FAILED`          |
+| Dependency | EM_Bronze_Failure — Completed |
+
+**Fail message**
+
+```
+@concat(
+    'Bronze load failed. Batch ID: ',
+    variables('v_batch_id'),
+    ' | Run ID: ',
+    pipeline().RunId
+)
+```
+
+### **Completed Bronze failure branch**
+
+## **6. Step 3 — Build the Staging failure branch**
+
+You already have `13_NB_Log_Staging_Failure`. You can reuse it.
+
+### **Activity 1:&#x20;**`13_NB_Log_Staging_Failure`
+
+| Property          | Value                               |
+| ----------------- | ----------------------------------- |
+| Notebook          | `NB_Control_Log_Update`             |
+| Dependency        | `10_NB_Bronze_to_Staging` — Failure |
+| processing_stage  | `Staging`                           |
+| processing_status | `FAILED`                            |
+
+Keep all other common parameters the same as the Bronze failure notebook.
+
+Change `error_message` to:
+
+```
+@activity('10_NB_Bronze_to_Staging').error.message
+```
+
+### **Activity 2:&#x20;**`EM_Staging_Failure`
+
+Copy the Bronze failure email activity and rename it.
+
+| Property   | Value                                       |
+| ---------- | ------------------------------------------- |
+| Name       | `EM_Staging_Failure`                        |
+| Dependency | 13_NB_Log_Staging_Failure — Completed       |
+| To         | `@pipeline().parameters.p_failure_alert_to` |
+
+**Subject**
+
+```
+@concat(
+    '[FAILED] Enterprise Claims | Staging | ',
+    variables('v_client_name')
+)
+```
+
+Reuse the Bronze email body, changing the stage to Staging and the failed activity to `10_NB_Bronze_to_Staging`.
+
+### **Activity 3:&#x20;**`Fail_Staging`
+
+Rename your existing `Fail1` activity to `Fail_Staging`.
+
+| Property   | Value                          |
+| ---------- | ------------------------------ |
+| Name       | `Fail_Staging`                 |
+| Error code | `STAGING_LOAD_FAILED`          |
+| Dependency | EM_Staging_Failure — Completed |
+
+**Fail message**
+
+```
+@concat(
+    'Staging load failed. Batch ID: ',
+    variables('v_batch_id'),
+    ' | Run ID: ',
+    pipeline().RunId
+)
+```
+
+## **7. Step 4 — Build the Silver failure branch**
+
+### **Activity 1:&#x20;**`NB_Log_Silver_Failure`
+
+Duplicate your Staging failure notebook activity.
+
+| Property          | Value                         |
+| ----------------- | ----------------------------- |
+| Name              | `NB_Log_Silver_Failure`       |
+| Notebook          | `NB_Control_Log_Update`       |
+| Dependency        | `11_SP_Silver_Load` — Failure |
+| processing_stage  | `Silver`                      |
+| processing_status | `FAILED`                      |
+
+**Error message**
+
+```
+@activity('11_SP_Silver_Load').error.message
+```
+
+### **Activity 2:&#x20;**`EM_Silver_Failure`
+
+| Property   | Value                                       |
+| ---------- | ------------------------------------------- |
+| Name       | `EM_Silver_Failure`                         |
+| Dependency | NB_Log_Silver_Failure — Completed           |
+| To         | `@pipeline().parameters.p_failure_alert_to` |
+
+**Subject**
+
+```
+@concat(
+    '[FAILED] Enterprise Claims | Silver | ',
+    variables('v_client_name')
+)
+```
+
+Reuse the common email body, changing the stage and failed activity name.
+
+### **Activity 3:&#x20;**`Fail_Silver`
+
+| Property   | Value                         |
+| ---------- | ----------------------------- |
+| Name       | `Fail_Silver`                 |
+| Error code | `SILVER_LOAD_FAILED`          |
+| Dependency | EM_Silver_Failure — Completed |
+
+**Fail message**
+
+```
+@concat(
+    'Silver promotion failed. Batch ID: ',
+    variables('v_batch_id'),
+    ' | Run ID: ',
+    pipeline().RunId
+)
+```
+
+## **8. Step 5 — Build the Finalize Batch failure branch**
+
+This failure is slightly different from Bronze, Staging and Silver failures.
+
+Suppose your Silver stored procedure successfully commits 10,000 records, but the Finalize Batch notebook fails while updating your Lakehouse Control tables.
+
+The claims are already loaded into Silver. We should not automatically reload them.
+
+Bronze loaded successfully
+
+Staging loaded successfully
+
+Silver committed successfully
+
+Finalize Batch failed
+
+**Required recovery:** Reconcile Silver data and repair the control-table status without reloading committed claims.
+
+### **Activity 1:&#x20;**`NB_Log_Finalize_Failure`
+
+| Property          | Value                            |
+| ----------------- | -------------------------------- |
+| Notebook          | `NB_Control_Log_Update`          |
+| Dependency        | `12_NB_Finalize_Batch` — Failure |
+| processing_stage  | `Finalize`                       |
+| processing_status | `FINALIZATION_FAILED`            |
+
+Use `FINALIZATION_FAILED` only if your existing status framework supports it. Otherwise, record `FAILED` with a distinct Finalize stage and retain the Silver commit information.
+
+**Error message**
+
+```
+@activity('12_NB_Finalize_Batch').error.message
+```
+
+### **Activity 2:&#x20;**`EM_Finalize_Failure`
+
+| Property   | Value                                       |
+| ---------- | ------------------------------------------- |
+| Dependency | NB_Log_Finalize_Failure — Completed         |
+| To         | `@pipeline().parameters.p_failure_alert_to` |
+
+**Subject**
+
+```
+@concat(
+    '[ACTION REQUIRED] Silver loaded but finalization failed | ',
+    variables('v_client_name')
+)
+```
+
+### **Activity 3:&#x20;**`Fail_Finalize`
+
+| Property   | Value                           |
+| ---------- | ------------------------------- |
+| Error code | `BATCH_FINALIZATION_FAILED`     |
+| Dependency | EM_Finalize_Failure — Completed |
+
+**Fail message**
+
+```
+@concat(
+    'Batch finalization failed after Silver execution. ',
+    'Reconcile before reprocessing. Batch ID: ',
+    variables('v_batch_id')
+)
+```
+
+## **9. Complete dependency configuration table**
+
+Use this table while connecting the activities in Fabric.
+
+| Source activity           | Condition | Destination activity      |
+| ------------------------- | --------- | ------------------------- |
+| 08_Wait_File_Visible      | Success   | 09_NB_Bronze_Load         |
+| 09_NB_Bronze_Load         | Success   | 10_NB_Bronze_to_Staging   |
+| 09_NB_Bronze_Load         | Failure   | NB_Log_Bronze_Failure     |
+| NB_Log_Bronze_Failure     | Completed | EM_Bronze_Failure         |
+| EM_Bronze_Failure         | Completed | Fail_Bronze               |
+| 10_NB_Bronze_to_Staging   | Success   | 11_SP_Silver_Load         |
+| 10_NB_Bronze_to_Staging   | Failure   | 13_NB_Log_Staging_Failure |
+| 13_NB_Log_Staging_Failure | Completed | EM_Staging_Failure        |
+| EM_Staging_Failure        | Completed | Fail_Staging              |
+| 11_SP_Silver_Load         | Success   | 12_NB_Finalize_Batch      |
+| 11_SP_Silver_Load         | Failure   | NB_Log_Silver_Failure     |
+| NB_Log_Silver_Failure     | Completed | EM_Silver_Failure         |
+| EM_Silver_Failure         | Completed | Fail_Silver               |
+| 12_NB_Finalize_Batch      | Success   | 14_EM_Success             |
+| 12_NB_Finalize_Batch      | Failure   | NB_Log_Finalize_Failure   |
+| NB_Log_Finalize_Failure   | Completed | EM_Finalize_Failure       |
+| EM_Finalize_Failure       | Completed | Fail_Finalize             |
+
+## **10. Interactive pipeline execution simulator**
+
+Select a failure scenario below to understand exactly which activities will execute, which will be skipped and how the pipeline will terminate.
+
+### **Enterprise Claims pipeline simulator**
+
+Choose execution scenarioAll activities succeed
+
+Wait_File_Visible
+
+Succeeded
+
+NB_Bronze_Load
+
+Succeeded
+
+NB_Bronze_to_Staging
+
+Succeeded
+
+SP_Silver_Load
+
+Succeeded
+
+NB_Finalize_Batch
+
+Succeeded
+
+EM_Success
+
+Succeeded
+
+Final pipeline status
+
+# **SUCCEEDED**
+
+Notice that even when the error logging notebook and email activity fail, the Fail activity still executes in this logical design because we use On Completion dependencies.
+
+## **11. Do we need four different error-logging notebooks?**
+
+**No.** There is a difference between a Notebook activity and an actual Notebook object.
+
+Each activity invokes the same physical notebook with different parameter values.
+
+| Parameter         | Bronze branch | Staging branch | Silver branch |
+| ----------------- | ------------- | -------------- | ------------- |
+| batch_id          | Same batch    | Same batch     | Same batch    |
+| pipeline_run_id   | Same run      | Same run       | Same run      |
+| processing_stage  | Bronze        | Staging        | Silver        |
+| processing_status | FAILED        | FAILED         | FAILED        |
+| error_message     | Bronze error  | Staging error  | Silver error  |
+
+This avoids maintaining multiple copies of the error-logging code.
+
+## **12. Alternative — centralized failure-handling child pipeline**
+
+From a long-term enterprise architecture perspective, there is an even cleaner design.
+
+Instead of creating three failure-handling activities for every processing stage, create one reusable child pipeline:
+
+```
+PL_EnterPrize_Claims_Error_Handler
+```
+
+### **Parent pipeline**
+
+Each Invoke pipeline activity independently calls the same child pipeline.
+
+### **Child pipeline**
+
+**PL_EnterPrize_Claims_Error_Handler**
+
+**NB_Control_Log_Update**
+
+Write to existing Lakehouse Control tables
+
+On Completion
+
+**EM_Failure**
+
+Send dynamic failure notification
+
+On Completion
+
+**Fail_Run**
+
+Return failed execution status
+
+Configure each Invoke pipeline activity to wait for the child pipeline to complete. Verify that a failed child execution propagates failure to the parent pipeline.
+
+The child pipeline would receive parameters for batch ID, parent pipeline run ID, client, file name, failed stage, failed activity, error message and email recipient.
+
+### **Which approach should you use?**
+
+| Feature           | Independent branches          | Child pipeline                  |
+| ----------------- | ----------------------------- | ------------------------------- |
+| Implementation    | Easier initially              | More configuration              |
+| Failure branches  | Repeated activities           | Reusable handler                |
+| Maintenance       | Moderate                      | Lower                           |
+| Scalability       | Suitable for current pipeline | Better for multiple pipelines   |
+| Debugging         | Directly visible              | Parent and child monitoring     |
+| Recommended stage | Current development           | Enterprise production framework |
+
+For your current build, complete the independent branches first. Once you have successfully tested them, refactor into the reusable child pipeline if your team agrees.
+
+## **13. How to test failure handling**
+
+Do not wait for a genuine production error to test the failure framework.
+
+In your development environment, you can temporarily add a controlled failure to a notebook before any data writes.
+
+```
+raise RuntimeError(    "TEST_FAILURE: Bronze failure handling validation")
+```
+
+Run the pipeline and verify that the Bronze failure branch executes.
+
+Remove the test exception immediately after validation.
+
+### **Failure handling QA checklist**
+
+0/8
+
+**Successful execution**
+
+All processing activities succeed; only success email executes.
+
+**Bronze failure**
+
+Staging and Silver are skipped; Bronze error is logged; failure email and Fail execute.
+
+**Staging failure**
+
+Bronze succeeds; Silver is skipped; Staging failure branch executes.
+
+**Silver failure**
+
+Bronze and Staging succeed; Silver failure branch executes.
+
+**Finalize Batch failure**
+
+Silver commit is preserved; finalization error is logged.
+
+**Error logging failure**
+
+Failure email is still attempted.
+
+**Failure email failure**
+
+Fail activity still executes.
+
+**Success email failure**
+
+Notification failure is distinguished from data-load failure; claims are not reloaded.
+
+## **14. Your immediate build checklist**
+
+### **Pipeline correction tracker**
+
+0/18
+
+# **0%**
+
+1\. Remove incorrect Bronze-to-Staging-failure connection
+
+2\. Remove incorrect Silver-to-Staging-failure connection
+
+3\. Retain Staging-to-Staging-failure connection
+
+4\. Create Bronze failure notebook activity
+
+5\. Create Bronze failure email
+
+6\. Create Bronze Fail activity
+
+7\. Configure existing Staging failure notebook
+
+8\. Create Staging failure email
+
+9\. Rename Fail1 to Fail_Staging
+
+10\. Create Silver failure notebook activity
+
+11\. Create Silver failure email
+
+12\. Create Silver Fail activity
+
+13\. Create Finalize failure notebook activity
+
+14\. Create Finalize failure email
+
+15\. Create Finalize Fail activity
+
+16\. Verify all On Completion connections
+
+17\. Save and validate pipeline
+
+18\. Execute manual failure tests
+
+## **15. Final recommendation**
+
+Your existing success flow does not need to change. Concentrate on correcting the failure branches.
+
+The three dependency rules you should remember are:
+
+**Main activity → Next processing activity**
+
+On Success
+
+**Main activity → Error logging notebook**
+
+On Failure
+
+**Error logging → Failure email → Fail activity**
+
+On Completion
+
+**Outstanding dependencies:** The `NB_Control_Log_Update` notebook must contain the actual Delta update logic for your existing Lakehouse Control tables. Its schema and implementation have not yet been verified. You should also apply failure handling to the earlier initialization activities, outside the section shown in your screenshot.
+
+The diagrams represent the recommended configuration, not a verified execution of your live Fabric pipeline.
