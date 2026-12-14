@@ -3,3 +3,20 @@ CONTROL_SCHEMA = "Control"
 T_BATCH = "Control.batch_run_control"
 T_CLIENT = "Control.client_config"
 T_INGEST = "Control.file_ingestion_config"
+
+
+
+spark.sql("CREATE SCHEMA IF NOT EXISTS Control")
+
+# If table files exist but catalog can't see them:
+try:
+    spark.sql("""
+    CREATE TABLE IF NOT EXISTS Control.batch_run_control
+    USING DELTA
+    LOCATION 'Tables/Control/batch_run_control'
+    """)
+except Exception as e:
+    print("register note:", e)
+
+spark.sql("SHOW TABLES IN Control").show(100, False)
+print("exists:", spark.catalog.tableExists("Control.batch_run_control"))
