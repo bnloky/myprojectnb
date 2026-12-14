@@ -37,6 +37,10 @@ WHERE client_folder = 'CBG_Client'
 
 @split(split(pipeline().parameters.p_event_subject, '/containers/')[1], '/blobs/')[0]
 
+
+@first(split(last(split(pipeline().parameters.p_event_subject, '/containers/')), '/blobs/'))
+
+
 p_event_subject = /containers/CBG_Claims/blobs/Cbg_claims.txt
 
 
