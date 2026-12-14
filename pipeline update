@@ -25,3 +25,25 @@ INSERT INTO Control.file_ingestion_config VALUES (
   true
 )
 """)
+
+
+#############################################################
+
+
+
+import notebookutils
+import uuid
+
+print("raw pipeline_run_id =", repr(pipeline_run_id))
+
+if not pipeline_run_id:
+    ctx = notebookutils.runtime.context
+    print("context keys =", list(ctx.keys()))
+    pipeline_run_id = (
+        ctx.get("pipelineJobId")
+        or ctx.get("runId")
+        or ctx.get("activityId")
+        or str(uuid.uuid4())
+    )
+
+print("final pipeline_run_id =", pipeline_run_id)
