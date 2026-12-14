@@ -52,3 +52,25 @@ p_event_subject = /containers/CBG_Claims/blobs/Cbg_claims.txt
 
 p_file_url:
 Files/Landing_zone/CBG_Claims/Cbg_claims.txt
+
+
+
+
+
+# Adjust column names to match printSchema() exactly
+row = {
+    "client_code": "CBG",
+    "source_feed": "CBG_Claims",
+    "file_name_pattern": "Cbg_claims.txt",
+    "file_type": "txt",
+    "delimiter": "|",
+    "quote_char": '"',
+    "escape_char": "\\",
+    "is_current": True
+}
+
+# If table has more required columns, add them to row first
+df = spark.createDataFrame([row])
+df.write.format("delta").mode("append").saveAsTable("Control.file_ingestion_config")
+
+spark.table("Control.file_ingestion_config").filter("client_code='CBG'").show(truncate=False)
