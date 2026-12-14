@@ -1,0 +1,5 @@
+CONTROL_SCHEMA = "Control"
+
+T_BATCH = "Control.batch_run_control"
+T_CLIENT = "Control.client_config"
+T_INGEST = "Control.file_ingestion_config"
