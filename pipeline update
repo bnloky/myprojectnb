@@ -1,45 +1,27 @@
-from datetime import datetime, timezone
 import uuid
+from datetime import datetime, timezone
 
-TABLE = "Control.file_ingestion_config"
+cfg_id = str(uuid.uuid4())
+now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
-# deactivate old current rows for same feed (safe if none exist)
-spark.sql("""
-UPDATE Control.file_ingestion_config
-SET is_current = false
-WHERE source_feed = 'CBG' AND is_current = true
-""")
-
-now = datetime.now(timezone.utc)
-
-row = {
-    "ingestion_config_id": str(uuid.uuid4()),
-    "source_feed": "CBG",                      # must match client_config.source_feed
-    "file_name_pattern": "Cbg_claims*.txt",
-    "file_type": "txt",
-    "delimiter": "|",
-    "quote_char": '"',
-    "escape_char": "\\",
-    "has_header": True,
-    "skip_rows": 0,
-    "trailer_rows": 0,
-    "encoding": "UTF-8",
-    "null_marker": "NULL",
-    "parse_mode": "PERMISSIVE",
-    "expected_column_count": 45,               # CBG sample had 45 cols
-    "effective_from": now,
-    "effective_to": None,
-    "is_current": True
-}
-
-df = spark.createDataFrame([row])
-(
-    df.write
-    .format("delta")
-    .mode("append")
-    .option("mergeSchema", "true")
-    .saveAsTable(TABLE)
+spark.sql(f"""
+INSERT INTO Control.file_ingestion_config VALUES (
+  '{cfg_id}',
+  'CBG',
+  'Cbg_claims*.txt',
+  'txt',
+  '|',
+  '"',
+  '\\\\',
+  true,
+  0,
+  0,
+  'UTF-8',
+  'NULL',
+  'PERMISSIVE',
+  45,
+  TIMESTAMP'{now}',
+  CAST(NULL AS TIMESTAMP),
+  true
 )
-
-print("Inserted")
-spark.table(TABLE).filter("source_feed = 'CBG' AND is_current = true").show(truncate=False)
+""")
