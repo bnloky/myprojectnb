@@ -30,3 +30,21 @@ SET is_current = false
 WHERE client_folder = 'CBG_Client'
 """)
 # then set exactly one back to true
+
+
+
+
+
+@split(split(pipeline().parameters.p_event_subject, '/containers/')[1], '/blobs/')[0]
+
+p_event_subject = /containers/CBG_Claims/blobs/Cbg_claims.txt
+
+
+
+01_SV_RelativePath:
+@split(pipeline().parameters.p_event_subject, '/blobs/')[1]
+
+
+
+p_file_url:
+Files/Landing_zone/CBG_Claims/Cbg_claims.txt
