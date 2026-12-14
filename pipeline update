@@ -1,76 +1,45 @@
-CONTROL_SCHEMA = "Control"
+from datetime import datetime, timezone
+import uuid
 
-T_BATCH = "Control.batch_run_control"
-T_CLIENT = "Control.client_config"
-T_INGEST = "Control.file_ingestion_config"
+TABLE = "Control.file_ingestion_config"
 
-
-
-spark.sql("CREATE SCHEMA IF NOT EXISTS Control")
-
-# If table files exist but catalog can't see them:
-try:
-    spark.sql("""
-    CREATE TABLE IF NOT EXISTS Control.batch_run_control
-    USING DELTA
-    LOCATION 'Tables/Control/batch_run_control'
-    """)
-except Exception as e:
-    print("register note:", e)
-
-spark.sql("SHOW TABLES IN Control").show(100, False)
-print("exists:", spark.catalog.tableExists("Control.batch_run_control"))
-
-
-
-# example: deactivate extras
+# deactivate old current rows for same feed (safe if none exist)
 spark.sql("""
-UPDATE Control.client_config
+UPDATE Control.file_ingestion_config
 SET is_current = false
-WHERE client_folder = 'CBG_Client'
+WHERE source_feed = 'CBG' AND is_current = true
 """)
-# then set exactly one back to true
 
+now = datetime.now(timezone.utc)
 
-
-
-
-@split(split(pipeline().parameters.p_event_subject, '/containers/')[1], '/blobs/')[0]
-
-
-@first(split(last(split(pipeline().parameters.p_event_subject, '/containers/')), '/blobs/'))
-
-
-p_event_subject = /containers/CBG_Claims/blobs/Cbg_claims.txt
-
-
-
-01_SV_RelativePath:
-@split(pipeline().parameters.p_event_subject, '/blobs/')[1]
-
-
-
-p_file_url:
-Files/Landing_zone/CBG_Claims/Cbg_claims.txt
-
-
-
-
-
-# Adjust column names to match printSchema() exactly
 row = {
-    "client_code": "CBG",
-    "source_feed": "CBG_Claims",
-    "file_name_pattern": "Cbg_claims.txt",
+    "ingestion_config_id": str(uuid.uuid4()),
+    "source_feed": "CBG",                      # must match client_config.source_feed
+    "file_name_pattern": "Cbg_claims*.txt",
     "file_type": "txt",
     "delimiter": "|",
     "quote_char": '"',
     "escape_char": "\\",
+    "has_header": True,
+    "skip_rows": 0,
+    "trailer_rows": 0,
+    "encoding": "UTF-8",
+    "null_marker": "NULL",
+    "parse_mode": "PERMISSIVE",
+    "expected_column_count": 45,               # CBG sample had 45 cols
+    "effective_from": now,
+    "effective_to": None,
     "is_current": True
 }
 
-# If table has more required columns, add them to row first
 df = spark.createDataFrame([row])
-df.write.format("delta").mode("append").saveAsTable("Control.file_ingestion_config")
+(
+    df.write
+    .format("delta")
+    .mode("append")
+    .option("mergeSchema", "true")
+    .saveAsTable(TABLE)
+)
 
-spark.table("Control.file_ingestion_config").filter("client_code='CBG'").show(truncate=False)
+print("Inserted")
+spark.table(TABLE).filter("source_feed = 'CBG' AND is_current = true").show(truncate=False)
