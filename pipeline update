@@ -20,3 +20,13 @@ except Exception as e:
 
 spark.sql("SHOW TABLES IN Control").show(100, False)
 print("exists:", spark.catalog.tableExists("Control.batch_run_control"))
+
+
+
+# example: deactivate extras
+spark.sql("""
+UPDATE Control.client_config
+SET is_current = false
+WHERE client_folder = 'CBG_Client'
+""")
+# then set exactly one back to true
