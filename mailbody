@@ -1,0 +1,9 @@
+@concat(
+'<p>Enterprise Claims processing succeeded.</p><p>',
+'Client: ', variables('v_client_name'), '<br>',
+'File: ', variables('v_file_name'), '<br>',
+'Batch ID: ', variables('v_batch_id'), '<br>',
+'Pipeline Run ID: ', pipeline().RunId, '<br>',
+'Finished (UTC): ', utcNow(), '<br>',
+'Status: SUCCESS',
+'</p>')
