@@ -47,3 +47,12 @@ if not pipeline_run_id:
     )
 
 print("final pipeline_run_id =", pipeline_run_id)
+
+
+
+#######################
+@split(split(pipeline().parameters.p_event_subject, '/containers/')[1], '/blobs/')[0]
+
+v_relative_path = @split(pipeline().parameters.p_event_subject, '/blobs/')[1]
+v_file_name     = @last(split(variables('v_relative_path'), '/'))
+v_dataset_name  = @split(variables('v_relative_path'), '/')[0]
