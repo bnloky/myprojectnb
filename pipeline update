@@ -59,6 +59,13 @@ v_dataset_name  = @split(variables('v_relative_path'), '/')[0]
 
 
 
+
+
+#########################
+if already > 0:
+    raise ValueError(
+        f"Staging already loaded for batch_id={batch_id}, source_feed={source_feed}"
+    )
 ####################
 @split(pipeline().parameters.p_event_subject, '/containers/')[1]
 
