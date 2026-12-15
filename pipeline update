@@ -66,8 +66,3 @@ if already > 0:
     raise ValueError(
         f"Staging already loaded for batch_id={batch_id}, source_feed={source_feed}"
     )
-####################
-@split(pipeline().parameters.p_event_subject, '/containers/')[1]
-
-
-@split(variables('v_after_containers'), '/blobs/')[0]
