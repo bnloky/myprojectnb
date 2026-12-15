@@ -61,3 +61,6 @@ v_dataset_name  = @split(variables('v_relative_path'), '/')[0]
 
 ####################
 @split(pipeline().parameters.p_event_subject, '/containers/')[1]
+
+
+@split(variables('v_after_containers'), '/blobs/')[0]
