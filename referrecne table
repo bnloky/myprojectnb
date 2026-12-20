@@ -1,0 +1,125 @@
+Yes, that’s the proposed design. We’ll maintain reference.pharmacy_master and reference.prescriber_master as centralized reference tables in the OneClaim Warehouse. During enrichment, we’ll match each claim’s pharmacy and prescriber identifiers to the corresponding master records and store their internal keys in Silver.enterprise_claims.
+
+We’ll keep the original source identifiers for traceability. If there’s no match, the claim can still load with the corresponding reference key set to NULL. Before implementing the joins, we’ll confirm the matching rules so each claim resolves to at most one pharmacy and one prescriber.
+
+
+Your teammate is likely asking for a design decision: Will these two tables be the shared source for pharmacy and prescriber identities, and will Silver.enterprise_claims store their internal keys when claims are enriched?
+What the screenshots show
+Reference table	Internal key	Fields available for matching	Row shown
+Reference.pharmacy_master	ah_pharmacy_id	Pharmacy NPI and an NCPDP-related field	-1, with pharmacy name UNKNOWN
+Reference.prescriber_master	ah_prescriber_id	prescriber_id and prescriber_id_qualifier	-1, with both identifier fields NULL
+Both previews show one row. The -1 keys suggest the tables were seeded with an unknown record. That makes -1 a likely choice for unmatched claims, but confirm that rule with your teammate before implementing it.
+How enrichment would work
+1. A claim arrives in Staging.claims_standardized with the pharmacy and prescriber identifiers supplied by the source.
+2. The enrichment process looks up the pharmacy in Reference.pharmacy_master using the agreed identifier, such as NPI or NCPDP. It looks up the prescriber using the identifier and its qualifier, so the identifier is interpreted in the correct identifier system.
+3. The process writes the matching ah_pharmacy_id and ah_prescriber_id to Silver.enterprise_claims. Keep the source identifiers available for troubleshooting and future reprocessing.
+4. If a lookup finds no match, the claim can still load. If the team confirms the unknown-row convention, use -1 for the unmatched key and track how often that happens. Each lookup must resolve to at most one reference row so enrichment doesn’t duplicate claims.
+For example, if a claim’s pharmacy NPI matches a reference row with ah_pharmacy_id = 125, the Enterprise Claims row stores 125. Reports can then join on that key to get the pharmacy name and state. If multiple feeds identify the same pharmacy in different ways, a maintained mapping can bring those claims together under one pharmacy key.
+What your teammate likely expects from your team
+- Confirm the target design. Will Enterprise Claims store ah_pharmacy_id and ah_prescriber_id? Check whether those columns already exist.
+- Agree on the matching rules. Which claim fields map to each reference table? What happens when NPI and NCPDP point to different pharmacies, or a prescriber qualifier is missing?
+- Assign ownership of the reference data. Who loads and maintains the master records, and from which source? The rows shown in the screenshots provide an unknown key. Actual enrichment needs populated reference records.
+- Decide how to handle unmatched and historical claims. Confirm -1 versus NULL, and decide whether to backfill existing Enterprise Claims rows once the reference data is available.
+A reply you can send to G:
+My understanding is that these are intended to be shared pharmacy and prescriber reference tables. During enrichment, we would look up the source identifiers and store ah_pharmacy_id and ah_prescriber_id on Silver.enterprise_claims. Both tables currently show a -1 seed row. Can we confirm that -1 is the fallback for unmatched claims, which source fields and matching rules to use, and who owns loading the masters? Once those are agreed, we can wire up the lookups and decide whether to backfill existing claims.
+
+
+
+
+
+
+Your teammate is probably asking you to design the step that connects each claim to a pharmacy and a prescriber. If the team has no separate master data, you can propose building the two reference tables from identifiers already present in the claims. The decision to confirm is whether your team wants those tables to represent pharmacies and prescribers observed in claims or expects them to contain validated records from an authoritative source. You can build the first from the data you have. The second requires another source.
+How the three layers work
+- Staging holds the identifiers as they arrived on each claim. Multiple claims can contain the same pharmacy NPI or prescriber ID.
+- Reference gives each distinct pharmacy or prescriber identifier a stable internal key. The first time you see a valid identifier, you create a reference row. Later claims with the same identifier reuse that key.
+- Enterprise Claims stores those internal keys on the claim. Reports can use the keys to group claims and join to the reference tables.
+Think of it this way. If pharmacy NPI P101 appears on 1,000 claims, you create one pharmacy reference row, give it an internal key such as 101, and put 101 on all 1,000 claims.
+Worked example with 10 claims
+These are made-up identifiers. For this example, assume the pharmacy lookup uses NPI, the prescriber lookup uses ID + qualifier, and the team agrees to use -1 for unknown. Your screenshots show a -1 row in each master, so that’s a reasonable convention to ask the team to confirm.
+1. Ten claims arrive in Staging.claims_standardized
+Claim	Pharmacy NPI	Prescriber ID	Prescriber qualifier
+C01	P101	R501	NPI
+C02	P101	R501	NPI
+C03	P102	R501	NPI
+C04	P102	R502	NPI
+C05	P103	R502	NPI
+C06	P103	R503	NPI
+C07	P101	R503	NPI
+C08	Missing	R502	NPI
+C09	P102	Missing	Missing
+C10	P103	R501	OTHER
+C01 and C02 share the same pharmacy and prescriber. C10 has the same prescriber ID text as C01, but its qualifier indicates a different identifier system. The two combinations get separate keys unless the team has a way to establish that they identify the same person.
+2. Build or update the reference tables
+Assume both masters start with only the -1 row shown in the screenshots. This batch adds three distinct pharmacy NPIs and four distinct prescriber ID + qualifier combinations.
+
+Reference.pharmacy_master
+ah_pharmacy_id	pharmacy_npi
+-1	Missing
+101	P101
+102	P102
+103	P103
+Reference.prescriber_master
+ah_prescriber_id	prescriber_id	prescriber_id_qualifier
+-1	Missing	Missing
+201	R501	NPI
+202	R502	NPI
+203	R503	NPI
+204	R501	OTHER
+The keys are illustrative. The important part is that once P101 gets key 101, future loads reuse 101. If staging contains only the current batch, the reference tables still retain identifiers from earlier batches. You can populate fields such as pharmacy name or state when the source supplies them and the team agrees on how to handle conflicting values. If the claims only supply an NPI, the NPI is all you can use to build that reference entry.
+3. Enrich the claims in Silver.enterprise_claims
+Claim	ah_pharmacy_id	ah_prescriber_id	What happened
+C01	101	201	Both identifiers matched
+C02	101	201	Reused the same two keys as C01
+C03	102	201	Different pharmacy, same prescriber as C01
+C04	102	202	Both identifiers matched
+C05	103	202	Both identifiers matched
+C06	103	203	Both identifiers matched
+C07	101	203	Both identifiers matched
+C08	-1	202	Pharmacy NPI missing
+C09	102	-1	Prescriber ID and qualifier missing
+C10	103	204	Matched R501 in the OTHER identifier system
+Ten claims go in and ten claims come out. A report can group C01, C02, and C07 under pharmacy key 101. Another report can count claims with unknown pharmacies using ah_pharmacy_id = -1. If the team later fills in the pharmacy name for key 101, reports that join to the reference table can show that name for all three claims.
+What you should build if the team confirms this design
+Build two reference lookup steps that run as part of your Staging-to-Silver load.
+1. Prepare the identifiers. Identify the exact staging columns and apply agreed rules for blanks, formatting, and valid qualifiers.
+2. Insert new reference entries. Take the distinct valid identifiers from staging and insert only those missing from the masters. Use the team’s key-generation method. A rerun should reuse the keys already assigned.
+3. Enrich Enterprise Claims. Look up both keys and write them to the Silver claim. Use a lookup that keeps the claim even when there’s no match. Each lookup should return at most one reference row so it can’t multiply claims.
+4. Verify the load. Check that enrichment preserves the claim count, that repeat identifiers reuse their keys, and that missing or unmatched identifiers follow the agreed fallback. Handle any historical backfill using the same matching rules.
+The biggest open question is pharmacy matching. Your screenshot shows both NPI and an NCPDP-related field. Suppose one claim has only an NPI and another has only an NCPDP ID. You can treat them as the same pharmacy only if you have a trusted mapping or an approved rule that links those identifiers. Ask the team to decide that before you implement both lookup paths.
+What to say to your team
+I see the two reference tables and the -1 seed records. Since we haven’t received a separate pharmacy or prescriber master, I propose building the reference records from distinct identifiers in the staged claims. We would assign each new identifier a stable internal key, reuse that key on future loads, and write ah_pharmacy_id and ah_prescriber_id to Enterprise Claims. That gives us a reference of pharmacies and prescribers observed in our claims. If the requirement is for validated names, addresses, or links between different identifier systems, we’ll need a source or mapping for those.
+
+Can we agree on the lookup fields, what to do when an identifier is missing, and whether existing claims need to be backfilled?
+
+Get these specific inputs before finalizing the implementation:
+Ask your teammates	Decision you need
+What should these masters represent?	Confirm that claims-derived records are acceptable, or identify the authoritative source and its owner.
+Which staging fields should I match on?	Get the exact column names. For pharmacy, confirm NPI, NCPDP, or both and their precedence. For prescriber, confirm the identifier, qualifier, and allowed values.
+How should I handle missing or conflicting identifiers?	Confirm -1 versus NULL, and what to do when identifiers disagree or match multiple rows.
+Who owns the keys and the reference data?	Confirm who generates new keys, who maintains the tables, and which source wins when attributes disagree.
+What’s the rollout scope?	Confirm whether to enrich only new loads or also backfill existing Enterprise Claims.
+Bring a few real staging examples to the discussion, especially a claim with only NPI, one with only NCPDP, and one with a missing prescriber qualifier. Ask the team which reference key each claim should get. Those answers give you concrete rules to build and verify.
+
+
+
+
+
+
+
+Your screenshots show that Silver.enterprise_claims already has both key columns (ahPharmacyId and ahPrescriberId) and that the rows shown contain -1 in both. The reference tables also have a -1 row, so those claims appear to be using the unknown pharmacy and unknown prescriber keys.
+
+That changes what you need to build. The columns are already there. The work is to populate the reference tables and determine how the claims load should assign the matching keys.
+
+For example, suppose a staged claim has pharmacy NPI 1234567893. If the team approves building the master from claims and that NPI meets its validation rules, the load can create a pharmacy reference row with ah_pharmacy_id = 101. The Enterprise Claims row then gets ahPharmacyId = 101. Every later claim with that same NPI reuses 101. A claim with a missing pharmacy identifier can still get -1 if the team confirms that fallback. The prescriber lookup works the same way using the prescriber ID and its qualifier.
+What to check first
+The screenshots show a preview. This read-only Fabric Warehouse query checks the whole table and counts -1 and NULL separately.
+SELECT
+    COUNT_BIG(*) AS total_claims,
+    COUNT_BIG(CASE WHEN [ahPharmacyId] = -1 THEN 1 END) AS unknown_pharmacy,
+    COUNT_BIG(CASE WHEN [ahPrescriberId] = -1 THEN 1 END) AS unknown_prescriber,
+    COUNT_BIG(CASE WHEN [ahPharmacyId] IS NULL THEN 1 END) AS null_pharmacy,
+    COUNT_BIG(CASE WHEN [ahPrescriberId] IS NULL THEN 1 END) AS null_prescriber
+FROM [Silver].[enterprise_claims];
+If both unknown counts equal total_claims, all current claims use the unknown keys. Check the existing Staging-to-Silver load to see whether it writes -1 directly or already looks up the masters and falls back to -1. If the lookup already exists, populating the masters may be enough for future loads. If the load writes -1 directly, you’ll need to add the lookup. Updating existing claims would require a backfill that can recover their original identifiers from Silver, retained staging, or the source files.
+What to say to your team
+Enterprise Claims already has ahPharmacyId and ahPrescriberId, and the rows I checked show -1 for both. The two reference tables each show a -1 seed row. Can you confirm whether we should populate the masters from identifiers in the claims or expect an authoritative feed? If we’re building from claims, I need the exact staging fields and matching rules for pharmacy NPI or NCPDP and for prescriber ID plus qualifier. I’ll check how the current load assigns -1. We also need to decide whether to enrich future claims only or backfill existing claims.
