@@ -1,0 +1,28 @@
+%%sql
+
+CREATE TABLE IF NOT EXISTS Control.blob_storage_created
+(
+    id STRING,
+    topic STRING,
+    subject STRING,
+    eventType STRING,
+    eventTime TIMESTAMP,
+    dataVersion STRING,
+    metadataVersion STRING,
+
+    data STRUCT<
+        api: STRING,
+        clientRequestId: STRING,
+        requestId: STRING,
+        eTag: STRING,
+        contentType: STRING,
+        contentLength: BIGINT,
+        blobType: STRING,
+        url: STRING,
+        sequencer: STRING,
+        storageDiagnostics: STRUCT<
+            batchId: STRING
+        >
+    >
+)
+USING DELTA;
