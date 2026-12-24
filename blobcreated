@@ -1,3 +1,29 @@
+@replace(
+    pipeline().parameters.p_file_url,
+    concat(
+        'https://',
+        split(pipeline().parameters.p_file_url, '/')[2],
+        '/',
+        split(pipeline().parameters.p_file_url, '/')[3],
+        '/'
+    ),
+    ''
+)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 @join(skip(split(pipeline().parameters.p_file_url, '/'), 4), '/')
 
 
