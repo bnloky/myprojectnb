@@ -1,3 +1,12 @@
+@join(skip(split(pipeline().parameters.p_file_url, '/'), 4), '/')
+
+
+
+
+
+
+
+
 %%sql
 
 CREATE TABLE IF NOT EXISTS Control.blob_storage_created
