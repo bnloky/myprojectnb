@@ -2,6 +2,41 @@
 
 
 
+
+
+@concat(
+    substring(
+        variables('v_UrlBeforeFile'),
+        add(lastIndexOf(variables('v_UrlBeforeFile'), '/'), 1),
+        sub(
+            length(variables('v_UrlBeforeFile')),
+            add(lastIndexOf(variables('v_UrlBeforeFile'), '/'), 1)
+        )
+    ),
+    '/blobs/',
+    substring(
+        pipeline().parameters.p_file_url,
+        add(length(variables('v_UrlBeforeFile')), 1),
+        sub(
+            length(pipeline().parameters.p_file_url),
+            add(length(variables('v_UrlBeforeFile')), 1)
+        )
+    )
+)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 @concat(
     substring(
         variables('v_UrlBeforeFile'),
