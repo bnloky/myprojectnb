@@ -1,3 +1,7 @@
+@substring(pipeline().parameters.p_file_url, 0, lastIndexOf(pipeline().parameters.p_file_url, '/'))
+
+
+
 @concat(
     substring(
         variables('v_UrlBeforeFile'),
