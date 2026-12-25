@@ -1,3 +1,7 @@
+print(f"source_key={source_key!r}, matching_rows={len(client_rows)}")
+
+
+
 @substring(
     variables('v_UrlBeforeFile'),
     add(lastIndexOf(variables('v_UrlBeforeFile'), '/'), 1),
