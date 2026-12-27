@@ -1,3 +1,27 @@
+if len(client_rows) != 1:
+    raise RuntimeError(
+        f"Expected one current, active configuration for "
+        f"client_name={client_name!r} in {T_CLIENT}. "
+        f"Matched {'0' if not client_rows else '2 or more'} rows."
+    )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 print(f"source_key={source_key!r}, matching_rows={len(client_rows)}")
 
 
