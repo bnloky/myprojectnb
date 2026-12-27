@@ -1,3 +1,24 @@
+shortcut_path = "Files/landingzone/networklease"
+
+for entry in notebookutils.fs.ls(shortcut_path):
+    print(repr(entry.name), entry.isFile)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 if len(client_rows) != 1:
     raise RuntimeError(
         f"Expected one current, active configuration for "
