@@ -1,3 +1,9 @@
+        if not matches_file_filter(fi, client_dir):
+            continue
+
+
+
+
 from urllib.parse import unquote
 
 def normalize_path(p):
