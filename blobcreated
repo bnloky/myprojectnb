@@ -1,3 +1,23 @@
+    if file_path_filter and file_path_filter.strip() and not batch_error:
+        seen = spark.table(T_FILE_CONTROL).filter(F.col("batch_id") == BATCH_ID).limit(1).count()
+        if seen == 0:
+            batch_error = f"No landing file matched file_path_filter: {file_path_filter}"
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
         if not matches_file_filter(fi, client_dir):
             continue
 
