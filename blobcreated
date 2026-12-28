@@ -1,3 +1,30 @@
+SELECT file_name, source_path, status, decision, sha256, processed_at
+FROM LH_EnterPrize_Claims_2.Control.file_processing_control
+WHERE client_folder = 'networklease'
+ORDER BY processed_at DESC;
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
     if file_path_filter and file_path_filter.strip() and not batch_error:
         seen = spark.table(T_FILE_CONTROL).filter(F.col("batch_id") == BATCH_ID).limit(1).count()
         if seen == 0:
