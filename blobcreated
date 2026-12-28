@@ -1,3 +1,46 @@
+from urllib.parse import unquote
+
+def normalize_path(p):
+    return unquote((p or "").strip()).replace("\\", "/").strip("/")
+
+def matches_file_filter(fi, client_dir):
+    if not file_path_filter or not file_path_filter.strip():
+        return True
+    wanted = normalize_path(file_path_filter)
+    actual = normalize_path(fi.path)
+    if actual == wanted or actual.endswith("/" + wanted):
+        return True
+    # ADLS or event path: compare the part inside this client folder
+    if client_folder_filter:
+        root = normalize_path(client_dir.path) + "/"
+        inside = actual[len(root):]
+        return wanted == inside or wanted.endswith("/" + inside)
+    return False
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 shortcut_path = "Files/landingzone/networklease"
 
 for entry in notebookutils.fs.ls(shortcut_path):
