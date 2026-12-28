@@ -1,3 +1,19 @@
+already = (spark.read.synapsesql(
+               f"SELECT _batch_id, _client_code FROM {STAGING_TABLE} "
+               f"WHERE _batch_id = '{batch_id}' AND _client_code = '{client_code}'")
+           .count())
+
+
+
+
+
+
+
+
+
+
+
+
 SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE
 FROM INFORMATION_SCHEMA.COLUMNS
 WHERE TABLE_SCHEMA = 'Staging'
