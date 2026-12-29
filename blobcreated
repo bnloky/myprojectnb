@@ -1,3 +1,20 @@
+SELECT COUNT(*) AS staging_rows
+FROM OneClaim.staging.claims_standardized
+WHERE _batch_id = '6e4371b7-f687-5606-bba5-23a7a63d2fce';
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
     # Idempotency guard: skip if batch + client is already staged
     already = (
         spark.read
