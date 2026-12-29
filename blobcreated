@@ -1,3 +1,17 @@
+SELECT COUNT(*) AS bronze_rows
+FROM LH_EnterPrize_Claims_2.bronze.networklease_raw
+WHERE _batch_id = '<latest batch id>';
+
+SELECT source_feed, bronze_table_name, is_active, is_current
+FROM LH_EnterPrize_Claims_2.Control.client_config;
+
+
+
+
+
+
+
+
 SELECT COUNT(*) AS staging_rows
 FROM OneClaim.staging.claims_standardized
 WHERE _batch_id = '6e4371b7-f687-5606-bba5-23a7a63d2fce';
