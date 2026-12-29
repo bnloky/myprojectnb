@@ -1,3 +1,33 @@
+    # Idempotency guard: skip if batch + client is already staged
+    already = (
+        spark.read
+        .option(Constants.DatabaseName, "OneClaim")
+        .synapsesql(
+            "SELECT COUNT_BIG(*) AS staged_rows "
+            "FROM staging.claims_standardized "
+            f"WHERE _batch_id = '{batch_id}' AND _source_feed = '{source_feed}'"
+        )
+        .collect()[0]["staged_rows"]
+    )
+
+    if already > 0:
+        raise ValueError(
+            f"Staging already loaded for batch_id={batch_id}, source_feed={source_feed}"
+        )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 wh_cols = [name for name, _ in STAGING_COLUMNS] + [
     "_batch_id", "_file_id", "_client_code", "_spec_version",
     "_source_row_num", "_claim_row_hash", "_cast_error_cols", "_staged_at",
