@@ -1,11 +1,329 @@
-print("=== client_config ===")
-spark.table("Control.client_config").show(50, truncate=False)
+import re
+from pyspark.sql import functions as F
+import com.microsoft.spark.fabric  # Registers .synapsesql
+from com.microsoft.spark.fabric.Constants import Constants
 
-print("=== mapping client codes (current+active) ===")
-spark.sql("""
-SELECT client_code, COUNT(*) AS n
-FROM Control.column_mapping_config
-WHERE is_current = true AND is_active = true
-GROUP BY client_code
-ORDER BY client_code
-""").show(truncate=False)
+WAREHOUSE = "OneClaim"
+STAGING_TABLE = f"{WAREHOUSE}.staging.claims_standardized"
+
+# Canonical columns in the exact order of Staging.claims_standardized (100 fields)
+STAGING_COLUMNS = [
+    ("source","varchar(256)"),("isTest","bit"),("claimExternalId","varchar(256)"),("clientCode","varchar(64)"),
+    ("bin","char(6)"),("pcn","varchar(10)"),("groupNumber","varchar(256)"),("subgroupId","varchar(256)"),("networkId","varchar(50)"),
+    ("pharmacyNpi","char(10)"),("pharmacyNcpdpId","char(7)"),("ahPharmacyId","int"),("pharmacyName","varchar(256)"),("pharmacyState","char(2)"),
+    ("claimNumber","varchar(30)"),("ahClaimId","int"),("claimStatus","varchar(12)"),("ahClaimStatusCode","smallint"),
+    ("originalClaimNumber","varchar(30)"),("ahOriginalClaimId","int"),("pharmacyPaymentResponsibility","smallint"),
+    ("authorizationNumber","varchar(30)"),("rxNumber","varchar(16)"),("fillNumber","int"),("priorAuthorizationNumber","varchar(30)"),
+    ("prescriberIdQualifier","varchar(2)"),("prescriberId","varchar(15)"),("ahPrescriberId","int"),
+    ("fillDate","date"),("claimTransactionDate","date"),
+    ("quantityDispensed","decimal(12,4)"),("quantityUom","varchar(10)"),("daysSupply","int"),("is340B","bit"),
+    ("dawCode","char(1)"),("claimFillingIndicatorCode","varchar(5)"),
+    ("ndc","char(11)"),("drugName","varchar(256)"),("brandType","char(1)"),("multiSourceCode","char(1)"),
+    ("isCompound","bit"),("compoundIngredientCount","int"),("rxOtcIndicator","varchar(4)"),
+    ("subscriberId","varchar(20)"),("subscriberPolicyNumber","varchar(30)"),("subscriberFirstName","varchar(50)"),
+    ("subscriberMiddleInitial","char(1)"),("subscriberLastName","varchar(50)"),("subscriberSuffix","varchar(10)"),
+    ("patientId","varchar(20)"),("patientPolicyNumber","varchar(30)"),("patientRelationshipCode","varchar(2)"),
+    ("patientDependentNumber","varchar(10)"),("patientFirstName","varchar(50)"),("patientMiddleName","varchar(50)"),
+    ("patientLastName","varchar(50)"),("patientSuffix","varchar(10)"),
+    ("submittedOtherCoverageCode","char(2)"),("submittedPharmacyServiceType","varchar(2)"),
+    ("submittedIngredientCost","decimal(19,2)"),("submittedUsualAndCustomaryCost","decimal(19,2)"),
+    ("submittedDispensingFee","decimal(19,2)"),("submittedGrossAmountDue","decimal(19,2)"),
+    ("originalChargeAmount","decimal(19,2)"),("allowedAmount","decimal(19,2)"),("paymentAmount","decimal(19,2)"),
+    ("patientResponsibilityAmount","decimal(19,2)"),("copayAmount","decimal(19,2)"),("deductibleAmount","decimal(19,2)"),
+    ("coinsuranceAmount","decimal(19,2)"),("discountAmount","decimal(19,2)"),("ineligibleAmount","decimal(19,2)"),
+    ("otherPayerAllowedAmount","decimal(19,2)"),("otherPayerPaidAmount","decimal(19,2)"),
+    ("withheldAmount","decimal(19,2)"),("adjudicatedInterestAmount","decimal(19,2)"),("adjudicatedTaxAmount","decimal(19,2)"),
+    ("calculatedIngredientPriceSource","varchar(16)"),("calculatedIngredientPrice","decimal(19,2)"),
+    ("calculatedIngredientPriceDiscountRate","decimal(9,6)"),("calculatedIngredientCost","decimal(19,2)"),
+    ("calculatedFlatSalesTaxAmount","decimal(19,2)"),("calculatedPercentageSalesTaxAmount","decimal(19,2)"),
+    ("calculatedDispensingFee","decimal(19,2)"),("calculatedNetworkAdministrationFee","decimal(19,2)"),
+    ("calculatedOtherPharmacyFee","decimal(19,2)"),("calculatedInterest","decimal(19,2)"),
+    ("calculatedPharmacyPayableAmount","decimal(19,2)"),
+    ("ahCalculatedIngredientPriceSource","varchar(16)"),("ahCalculatedIngredientPrice","decimal(19,2)"),
+    ("ahCalculatedIngredientPriceDiscountRate","decimal(9,6)"),("ahCalculatedIngredientCost","decimal(19,2)"),
+    ("ahCalculatedFlatSalesTaxAmount","decimal(19,2)"),("ahCalculatedPercentageSalesTaxAmount","decimal(19,2)"),
+    ("ahCalculatedDispensingFee","decimal(19,2)"),("ahCalculatedNetworkAdministrationFee","decimal(19,2)"),
+    ("ahCalculatedOtherPharmacyFee","decimal(19,2)"),("ahCalculatedInterest","decimal(19,2)"),
+    ("ahCalculatedPharmacyPayableAmount","decimal(19,2)"),
+]
+
+TYPE_OF = dict(STAGING_COLUMNS)
+
+AUDIT_COLUMNS = [
+    "_batch_id", "_file_id", "_source_feed", "_spec_version",
+    "_source_row_num", "_claim_row_hash", "_cast_error_cols", "_staged_at",
+]
+
+
+def to_spark_type(sql_type):
+    t = sql_type.lower()
+    if t.startswith(("varchar", "char")):
+        return "string"
+    return {"bit": "boolean"}.get(t, t)
+
+
+def max_len(sql_type):
+    m = re.match(r"^(?:var)?char\((\d+)\)$", sql_type.lower())
+    return int(m.group(1)) if m else None
+
+
+def clean(c):
+    """Trim; normalize integer-valued decimals ('90.0' -> '90'); empty/'NULL' -> NULL."""
+    t = F.trim(c.cast("string"))
+    t = F.when(
+        t.rlike(r"^-?[0-9]+\.0+$"),
+        F.regexp_replace(t, r"\.0+$", "")
+    ).otherwise(t)
+    t = F.regexp_replace(t, r"\.0+$", "")
+    return F.when(
+        F.upper(t).isin("", "NULL"),
+        F.lit(None).cast("string")
+    ).otherwise(t)
+
+
+def apply_rule(v, rule, param):
+    if rule == "PASSTHROUGH":
+        return v
+    if rule == "LPAD":
+        n = int(param)
+        return F.when(
+            v.rlike(r"^[0-9]+$") & (F.length(v) <= n),
+            F.lpad(v, n, "0")
+        )
+    if rule == "DATE_YYYYMMDD":
+        return F.when(
+            v.rlike(r"^[0-9]{8}$"),
+            F.to_date(v, "yyyyMMdd")
+        )
+    if rule == "INT":
+        return F.when(
+            v.rlike(r"^-?[0-9]+$"),
+            v.cast("int")
+        )
+    if rule == "DECIMAL":
+        p, s = [int(x) for x in param.split(",")]
+        return F.when(
+            v.rlike(r"^-?[0-9]+(\.[0-9]+)?$"),
+            v.cast(f"decimal({p},{s})")
+        )
+    if rule == "BOOL_01":
+        return (
+            F.when(v == "1", F.lit(True))
+            .when(v == "0", F.lit(False))
+        )
+    if rule == "BOOL_YN":
+        return (
+            F.when(F.upper(v) == "Y", F.lit(True))
+            .when(F.upper(v) == "N", F.lit(False))
+        )
+    if rule == "VALUE_MAP":
+        pairs = [
+            kv.split("=", 1)
+            for kv in param.split(";")
+            if "=" in kv
+        ]
+        m = F.create_map(
+            *[
+                x
+                for k, val in pairs
+                for x in (
+                    F.lit(k.strip().upper()),
+                    F.lit(val.strip())
+                )
+            ]
+        )
+        return m[F.upper(v)]
+    raise ValueError(f"Unknown transform_rule: {rule}")
+
+
+def sql_literal(value):
+    return str(value).replace("'", "''")
+
+
+def staged_row_count(batch_id, source_feed):
+    # Query read: DatabaseName is required. COUNT_BIG avoids decimal columns.
+    row = (
+        spark.read
+        .option(Constants.DatabaseName, WAREHOUSE)
+        .synapsesql(
+            "SELECT COUNT_BIG(*) AS staged_rows "
+            "FROM staging.claims_standardized "
+            f"WHERE _batch_id = '{sql_literal(batch_id)}' "
+            f"AND _source_feed = '{sql_literal(source_feed)}'"
+        )
+        .collect()[0]
+    )
+    return int(row["staged_rows"])
+
+
+def stage_client(source_feed, bronze_name, batch_id):
+    bronze_df = (
+        spark.table(bronze_name)
+        .filter(F.col("_batch_id") == batch_id)
+    )
+    n_in = bronze_df.count()
+    if n_in == 0:
+        return {
+            "client": source_feed,
+            "status": "NO_ROWS",
+            "rows_in": 0
+        }
+
+    file_versions = (
+        spark.table("Control.file_processing_control")
+        .filter(
+            (F.col("batch_id") == batch_id) &
+            (F.col("source_feed") == source_feed) &
+            (F.col("status") == "SUCCESS")
+        )
+        .select("schema_version", "spec_version")
+        .distinct()
+        .collect()
+    )
+    if len(file_versions) != 1:
+        raise ValueError(
+            f"{source_feed}: Missing or mixed schema versions in batch {batch_id}"
+        )
+
+    source_schema_version = file_versions[0]["schema_version"]
+    batch_spec_version = file_versions[0]["spec_version"]
+    if source_schema_version is None or not batch_spec_version:
+        raise ValueError("Missing schema version or specification version")
+    print("Source schema version:", source_schema_version)
+    print("Enterprise spec version:", batch_spec_version)
+
+    already = staged_row_count(batch_id, source_feed)
+    if already > 0:
+        raise ValueError(
+            f"Staging already loaded for batch_id={batch_id}, source_feed={source_feed}"
+        )
+
+    cfg = (
+        spark.table("Control.column_mapping_config")
+        .filter(
+            (F.col("client_code") == source_feed) &
+            F.col("is_current") &
+            F.col("is_active")
+        )
+        .collect()
+    )
+    if not cfg:
+        available = [
+            r.client_code
+            for r in spark.table("Control.column_mapping_config")
+            .select("client_code").distinct().collect()
+        ]
+        raise ValueError(
+            f"No active mapping rows for client {source_feed!r}. "
+            f"Codes in column_mapping_config: {available}"
+        )
+
+    targets = [r.target_column for r in cfg]
+    dups = {t for t in targets if targets.count(t) > 1}
+    if dups:
+        raise ValueError(f"Duplicate target columns for {source_feed}: {dups}")
+
+    bcols = {c.lower(): c for c in bronze_df.columns}
+    exprs, flags = {}, []
+    for r in cfg:
+        tgt = r.target_column
+        if tgt not in TYPE_OF:
+            raise ValueError(f"Unknown target column: {tgt}")
+        sql_t = TYPE_OF[tgt]
+        spark_t = to_spark_type(sql_t)
+        rule = (r.transform_rule or "PASSTHROUGH").upper()
+        if rule == "CONSTANT":
+            exprs[tgt] = F.lit(r.transform_param).cast(spark_t)
+            continue
+        src = (r.source_column_name or "").lower()
+        if src not in bcols:
+            raise ValueError(
+                f"{source_feed}: source column '{r.source_column_name}' not in {bronze_name}"
+            )
+        v = clean(F.col(f"`{bcols[src]}`"))
+        typed = apply_rule(v, rule, r.transform_param)
+        ml = max_len(sql_t)
+        if ml:
+            typed = F.when(F.length(typed) <= ml, typed)
+        typed = typed.cast(spark_t)
+        exprs[tgt] = typed
+        flags.append(F.when(v.isNotNull() & typed.isNull(), F.lit(tgt)))
+
+    fp = (
+        spark.table("Control.file_processing_control")
+        .filter(
+            (F.col("batch_id") == batch_id) &
+            (F.col("source_feed") == source_feed) &
+            (F.col("status") == "SUCCESS")
+        )
+        .select(
+            F.col("sha256").alias("_fp_sha"),
+            F.col("file_id").alias("_fp_file_id")
+        )
+        .dropDuplicates(["_fp_sha"])
+    )
+    df = bronze_df.join(fp, bronze_df["_file_sha256"] == fp["_fp_sha"], "left")
+
+    raw_cols = [c for c in bronze_df.columns if not c.startswith("_")]
+    row_hash = F.sha2(
+        F.concat_ws(
+            "\u001f",
+            F.lit(source_feed),
+            *[F.coalesce(F.col(f"`{c}`").cast("string"), F.lit("")) for c in raw_cols]
+        ),
+        256
+    )
+    err = F.concat_ws(",", *flags) if flags else F.lit(None).cast("string")
+    row_num = (
+        F.col("_source_row_num").cast("long")
+        if "_source_row_num" in bronze_df.columns
+        else F.lit(None).cast("long")
+    )
+
+    cols_out = [
+        exprs.get(n, F.lit(None).cast(to_spark_type(t))).alias(n)
+        for n, t in STAGING_COLUMNS
+    ]
+    cols_out += [
+        F.lit(batch_id).alias("_batch_id"),
+        F.col("_fp_file_id").alias("_file_id"),
+        F.lit(source_feed).alias("_source_feed"),
+        F.lit(batch_spec_version).alias("_spec_version"),
+        row_num.alias("_source_row_num"),
+        row_hash.alias("_claim_row_hash"),
+        F.when(F.length(err) > 0, err).alias("_cast_error_cols"),
+        F.current_timestamp().alias("_staged_at"),
+    ]
+    out = df.select(*cols_out).cache()
+    n_out = out.count()
+    n_err = out.filter(F.col("_cast_error_cols").isNotNull()).count()
+
+    filled = out.filter(F.col("claimNumber").isNotNull()).count()
+    print(f"{source_feed} batch {batch_id}: rows={n_out} claimNumber_filled={filled}")
+    if filled == 0:
+        print(f"STOP {source_feed}: claimNumber is NULL. Nothing written.")
+        return {
+            "client": source_feed,
+            "status": "NOT_WRITTEN_ALL_NULL",
+            "rows_in": n_in,
+            "rows_staged": 0
+        }
+
+    write_cols = [name for name, _ in STAGING_COLUMNS] + AUDIT_COLUMNS
+    aligned = out.select(*[F.col(c) for c in write_cols])
+    aligned.write.mode("append").synapsesql(STAGING_TABLE)
+
+    print(f"{source_feed}: rows_in={n_in} rows_staged={n_out} rows_with_cast_errors={n_err}")
+    (
+        out.filter(F.col("_cast_error_cols").isNotNull())
+        .select(F.explode(F.split("_cast_error_cols", ",")).alias("column"))
+        .groupBy("column").count()
+        .show(truncate=False)
+    )
+    return {
+        "client": source_feed,
+        "status": "STAGED",
+        "rows_in": n_in,
+        "rows_staged": n_out,
+        "cast_error_rows": n_err
+    }
