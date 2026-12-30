@@ -1,3 +1,16 @@
+SELECT COUNT(*) AS staged_rows
+FROM staging.claims_standardized
+WHERE _batch_id = '6e4371b7-f687-5606-bba5-23a7a63d2fce';
+
+
+
+
+
+
+
+
+
+
 clients = clients.filter(F.upper(F.col("source_feed")) == p_source_feed.upper())
 
 
